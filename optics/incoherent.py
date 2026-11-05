@@ -30,7 +30,7 @@ class ScreenPropagation(nn.Module):
             return self.full(fields)
         if self.patch is None:
             raise ValueError('Patch origins require sampled_shifted')
-        return torch.stack([self.patch(field, *origin) for field in fields])
+        return self.patch(fields, *origin)
 
 
 class IncoherentMultiPlane(nn.Module):

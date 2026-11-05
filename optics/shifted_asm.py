@@ -203,6 +203,43 @@ def center_pad_shifted_asm_tile(
     return padded, offset
 
 
+def shifted_asm_transfer_function(
+    fft_size: int, *, wavelength: float, z: float, pitch: float,
+    shift_x: float, shift_y: float, dtype: torch.dtype,
+    device: torch.device | str | None = None, bandlimit: bool = True,
+    mask_type: str = "hard", boundary_weight: float = 0.5,
+    mask_delta_pixels: float = 16.0, nyquist_average: bool = False,
+) -> torch.Tensor:
+    """Build the field-independent transfer used by tile and patch propagation."""
+    if wavelength <= 0 or pitch <= 0 or z <= 0:
+        raise ValueError("wavelength, pitch, z must be positive")
+    FX, FY = shifted_asm_frequency_grid(fft_size, pitch, device=device)
+    radicand = wavelength**(-2) - FX.square() - FY.square()
+    propagating = radicand > 0
+    fz = torch.sqrt(torch.clamp(radicand, min=0))
+    # Keep the large propagation phase in float64 until the field-dtype cast.
+    phase = 2 * math.pi * (z * fz + shift_x * FX + shift_y * FY)
+    h = torch.exp(1j * phase).to(dtype)
+    if bandlimit:
+        mask = shifted_asm_bandlimit_mask(
+            FX,
+            FY,
+            wavelength=wavelength,
+            z=z,
+            pitch=pitch,
+            shift_x=shift_x,
+            shift_y=shift_y,
+            mask_type=mask_type,
+            boundary_weight=boundary_weight,
+            mask_delta_pixels=mask_delta_pixels,
+            nyquist_average=nyquist_average,
+        )
+        h = h * mask
+    else:
+        h = h * propagating
+    return h
+
+
 def shifted_asm_tile(
     tile: torch.Tensor,
     *,
@@ -233,31 +270,12 @@ def shifted_asm_tile(
     n = tile.shape[0]
     m = padded.shape[0]
 
-    FX, FY = shifted_asm_frequency_grid(m, pitch, device=tile.device)
-    radicand = wavelength**(-2) - FX.square() - FY.square()
-    propagating = radicand > 0
-    fz = torch.sqrt(torch.clamp(radicand, min=0))
-    # Calculate phase modulo 2pi for numerical accuracy for large kz*z.
-    # Keep z*fz itself in double precision to reduce cancellation if needed.
-    phase = 2 * math.pi * (z * fz + shift_x * FX + shift_y * FY)
-    h = torch.exp(1j * phase).to(tile.dtype)
-    if bandlimit:
-        mask = shifted_asm_bandlimit_mask(
-            FX,
-            FY,
-            wavelength=wavelength,
-            z=z,
-            pitch=pitch,
-            shift_x=shift_x,
-            shift_y=shift_y,
-            mask_type=mask_type,
-            boundary_weight=boundary_weight,
-            mask_delta_pixels=mask_delta_pixels,
-            nyquist_average=nyquist_average,
-        )
-        h = h * mask
-    else:
-        h = h * propagating
+    h = shifted_asm_transfer_function(
+        m, wavelength=wavelength, z=z, pitch=pitch, shift_x=shift_x,
+        shift_y=shift_y, dtype=tile.dtype, device=tile.device,
+        bandlimit=bandlimit, mask_type=mask_type, boundary_weight=boundary_weight,
+        mask_delta_pixels=mask_delta_pixels, nyquist_average=nyquist_average,
+    )
     propagated = torch.fft.ifft2(torch.fft.fft2(padded) * h)
     return propagated[offset:offset+n, offset:offset+n]
 

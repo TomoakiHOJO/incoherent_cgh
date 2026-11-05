@@ -5,7 +5,9 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from optics.shifted_asm import shifted_asm_tile, validate_shifted_asm_mask_options
+from optics.shifted_asm import (
+    shifted_asm_tile, shifted_asm_transfer_function, validate_shifted_asm_mask_options,
+)
 
 
 def _validate_geometry(
@@ -116,7 +118,7 @@ def propagate_to_patch(
 
 
 class ShiftedASMPatchPropagator(nn.Module):
-    """Differentiable propagator from a full tiled field to one patch."""
+    """Propagate (..., N, N) fields using one bounded, shared patch-transfer cache."""
 
     def __init__(
         self,
@@ -159,6 +161,38 @@ class ShiftedASMPatchPropagator(nn.Module):
         self.mask_delta_pixels = mask_delta_pixels
         self.nyquist_average = nyquist_average
         self.allow_partial = allow_partial
+        self.register_buffer("_cached_transfers", torch.empty(0), persistent=False)
+        self._cache_key = None
+
+    def clear_cache(self) -> None:
+        """Release the last patch's transfer functions without changing geometry."""
+        self._cached_transfers = self._cached_transfers.new_empty(0)
+        self._cache_key = None
+
+    def _transfers(self, field, patch_top, patch_left):
+        key = (patch_top, patch_left, field.device, field.dtype,
+               self.field_size, self.tile_size, self.patch_size, self.wavelength,
+               self.z, self.pitch, self.pad_factor, self.bandlimit, self.mask_type,
+               self.boundary_weight, self.mask_delta_pixels, self.nyquist_average)
+        if (key != self._cache_key or self._cached_transfers.device != field.device
+                or self._cached_transfers.dtype != field.dtype):
+            # A cache built during inference must also be safe for later backward.
+            with torch.inference_mode(False), torch.no_grad():
+                transfers = [shifted_asm_transfer_function(
+                    self.pad_factor * self.tile_size, wavelength=self.wavelength,
+                    z=self.z, pitch=self.pitch,
+                    shift_x=(patch_top - top) * self.pitch,
+                    shift_y=(patch_left - left) * self.pitch,
+                    dtype=field.dtype, device=field.device,
+                    bandlimit=self.bandlimit, mask_type=self.mask_type,
+                    boundary_weight=self.boundary_weight,
+                    mask_delta_pixels=self.mask_delta_pixels,
+                    nyquist_average=self.nyquist_average,
+                ) for top in range(0, self.field_size, self.tile_size)
+                  for left in range(0, self.field_size, self.tile_size)]
+                self._cached_transfers = torch.stack(transfers)
+            self._cache_key = key
+        return self._cached_transfers
 
     def forward(
         self,
@@ -166,26 +200,30 @@ class ShiftedASMPatchPropagator(nn.Module):
         patch_top: int,
         patch_left: int,
     ) -> torch.Tensor:
-        """Propagate ``field`` to the requested pixel-aligned patch."""
+        """Share transfer functions across leading wavefront dimensions and calls."""
         expected = (self.field_size, self.field_size)
-        if tuple(field.shape) != expected:
+        if field.ndim < 2 or tuple(field.shape[-2:]) != expected:
             raise ValueError(
-                f"field must have shape {expected}, got {tuple(field.shape)}"
+                f"field must have spatial shape {expected}, got {tuple(field.shape)}"
             )
-        return propagate_to_patch(
-            field,
-            patch_top,
-            patch_left,
-            tile_size=self.tile_size,
-            patch_size=self.patch_size,
-            wavelength=self.wavelength,
-            z=self.z,
-            pitch=self.pitch,
-            pad_factor=self.pad_factor,
-            bandlimit=self.bandlimit,
-            mask_type=self.mask_type,
-            boundary_weight=self.boundary_weight,
-            mask_delta_pixels=self.mask_delta_pixels,
-            nyquist_average=self.nyquist_average,
-            allow_partial=self.allow_partial,
-        )
+        if not torch.is_complex(field):
+            raise TypeError("field must be complex")
+        _validate_geometry(self.field_size, self.tile_size, self.patch_size,
+                           patch_top, patch_left, allow_partial=self.allow_partial)
+        transfers = self._transfers(field, patch_top, patch_left)
+        n = self.tile_size
+        m = self.pad_factor * n
+        offset = (m - n) // 2
+        result = None
+        index = 0
+        # Retain the original coherent summation order across input tiles.
+        # FFTs batch all leading wavefront dimensions, sharing the same H.
+        for top in range(0, self.field_size, n):
+            for left in range(0, self.field_size, n):
+                padded = field.new_zeros((*field.shape[:-2], m, m))
+                padded[..., offset:offset+n, offset:offset+n] = field[..., top:top+n, left:left+n]
+                propagated = torch.fft.ifft2(torch.fft.fft2(padded) * transfers[index])
+                contribution = propagated[..., offset:offset+n, offset:offset+n]
+                result = contribution if result is None else result + contribution
+                index += 1
+        return result
