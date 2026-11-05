@@ -23,10 +23,13 @@ Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex sessi
 - Distinguish numerical approximation errors from physical effects.
 - Report failures and limitations explicitly.
 - Never invent missing experimental results.
+- Treat reference experiment conditions as examples, not fixed requirements; use each experiment's saved settings to interpret its results.
 
 ## Experiment execution
 
-- Run computations locally inside WSL2 at /home/tomoaki/research/incoherent_cgh.
+- Use Mac for routine development, lightweight experiments, and research discussion.
+- Use Windows WSL2 for large experiments and GPU computation, working locally at /home/tomoaki/research/incoherent_cgh.
+- State which environment actually performed the work; do not imply that work on Mac ran on Windows.
 - Use the project Python interpreter: .venv/bin/python.
 - GPU: NVIDIA GeForce RTX 3070 Ti (8 GB VRAM).
 - Keep computation and temporary results outside cloud-synced folders; do not compute directly on Google Drive.
@@ -38,12 +41,13 @@ Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex sessi
 - Monitor GPU memory for large experiments.
 - Be mindful of the RTX 3070 Ti's 8 GB VRAM limit.
 - Provide CPU fallbacks where practical.
+- GPU computation is available on Windows; distinguish that capability from future GPU parallelization and memory-efficiency improvements, and verify any claimed gains by measurement.
 
 ## Results and presentations
 
 When preparing research slides:
 
-- Use English for laboratory presentation slides unless otherwise specified.
+- Use Japanese for research presentation slides unless otherwise specified.
 - Clearly distinguish Level 1 and Level 2 information.
 - Keep items at the same level conceptually parallel.
 - Do not use Level 3 as a general rule.
@@ -54,9 +58,16 @@ When preparing research slides:
 
 ## Git workflow
 
+- At the start of work, run `git status` and fetch the configured remote to check for updates. Report pre-existing uncommitted changes and preserve unrelated work. If remote access fails, report it rather than treating cached tracking information as current.
+- When the user says "GitHubに反映して", review the diff, run checks and tests appropriate to the changes, then commit and push the requested work. Editing code alone does not authorize an automatic push; push only when requested.
+- When the user says "最新のコードを取得して", inspect uncommitted changes and differences from the remote, then run `git pull --ff-only` if it is safe. Do not discard or automatically stash unrelated changes to make a pull succeed.
+- Before pushing, check for new remote commits again. If the remote has advanced, inspect the situation and integrate only when the change is clearly safe and within the requested scope.
+- If there are conflicts, unexpected changes, or a need to rewrite history, stop the affected Git operation and report the situation before proceeding.
+- Never run `git reset --hard` or force-push without explicit permission.
+- Stage only reviewed files within the requested scope. Do not add untracked or ignored research data, experiment results, or generated artifacts without an explicit request to include them in Git.
+- After synchronization, report the commit ID, branch, working-tree status, and whether local and remote branches are synchronized. If an operation is blocked by permissions or connectivity, report the failed operation and what remains incomplete.
 - Keep commits focused and descriptive.
 - Do not commit secrets.
-- Do not commit generated outputs unless explicitly requested.
 - Prefer feature branches for substantial experimental changes.
 
 ## Data handling

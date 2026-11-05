@@ -46,7 +46,83 @@ Important directories:
 Before implementing new functionality, inspect existing code
 and reuse appropriate functions in optics/ and utils/.
 
-## Typical experimental parameters
+Detailed arguments, script usage, and output-file conventions belong in
+[example_inc/README.md](example_inc/README.md). Keep this document focused on
+research decisions, implemented methods, reference conditions, and open questions.
+
+## Incoherent optical model and geometry
+
+- Zh: amplitude hologram plane to phase hologram plane.
+- Z1: phase hologram plane to screen 1.
+- Z2: phase hologram plane to screen 2; both screens branch from the same phase plane, rather than propagating through screen 1.
+- A disabled Z2 means a single-screen experiment. Two-screen optimization is implemented; the initial reference experiments used one screen.
+- Earlier one-screen settings used z1 for the current Zh and z2 for the current Z1. The configuration loader converts this legacy notation; do not interpret an old z2 as a second screen without checking its schema.
+
+Incident wavefronts have unit amplitude and independent, uniformly distributed
+pixel phases in [0, 2*pi). Each wavefront propagates through a spatially varying
+amplitude hologram, then a phase hologram, and finally to the screen(s).
+Contributions from input tiles are summed as complex amplitudes before computing
+intensity; intensities from independent incident wavefronts are then averaged.
+
+The optimized variables are pixelwise amplitude a(x,y) and phase theta(x,y).
+Both holograms are shared across all incident wavefronts and active screens.
+Amplitude is not a single global scalar: after each optimizer update, values
+below 0 are clipped to 0 and values above 4 are clipped to 4.
+
+The objective is the sum, over active screens, of the MSE between mean
+reconstructed intensity and target intensity. Each target is normalized to a
+maximum of 1. Reconstructed intensity is neither renormalized nor clipped for
+optimization or numerical evaluation; display limits are separate.
+
+## Implemented propagation and gradient methods
+
+- Full ASM provides the conventional propagation reference.
+- Tiled shifted ASM includes all input-to-output tile contributions. The current incoherent experiments use the version that caches transfer functions and processes tile pairs together.
+- Sequential tiled shifted ASM processes tile pairs in turn. Under matching conditions it represents the same propagation model, up to numerical differences; use it as a candidate when comparing runtime and memory.
+- Stochastic output-patch shifted ASM is implemented for inverse problems. Every selected output patch receives contributions from all input tiles; final evaluation reconstructs the full screen.
+- Propagation methods can be selected independently for Zh and each screen in inverse experiments. The current saved-hologram forward comparison fixes Zh to full ASM and selects the screen propagation methods. Historical optimizations may have used shifted ASM at Zh as well; preserve and report those conditions.
+- Direct differentiation retains the graph for all training wavefronts. Recompute first evaluates mean intensity without a graph, then uses the same wavefronts and patches to accumulate gradients in batches. It preserves the finite-wavefront objective and gradient up to numerical differences, trading extra forward computation for less activation memory.
+
+Accumulate all wavefront and screen contributions before performing one Adam
+update per iteration. Averaging separate batch MSEs or updating Adam per batch
+would change the optimization procedure.
+
+The current incoherent implementation retains whole wavefronts, holograms, and
+cached tile transfer functions; it is not an out-of-core implementation.
+Sequential execution alone also does not guarantee tile-sized training memory,
+because automatic differentiation can retain intermediate data until backward.
+
+## Current reference experiment conditions
+
+These conditions describe the initial incoherent reference experiments, not
+fixed requirements for future work. Each experiment's saved settings take
+precedence over this table, script defaults, and recollections from discussion.
+
+| Quantity | Reference condition |
+|---|---|
+| Wavelength | 633 nm, single wavelength |
+| Pixel pitch / resolution | 10 um / 256 x 256 pixels |
+| Geometry | Zh = 0.03 m, Z1 = 0.05 m, Z2 disabled |
+| Screen 1 target | Pepper image, red channel, maximum normalized to 1 |
+| Initial holograms | Amplitude 1 at every pixel; random phase |
+| Optimization | Adam, 1,000 iterations, amplitude and phase learning rates both fixed at 0.05 |
+| Training illumination | 30 newly sampled wavefronts per iteration |
+| Evaluation illumination | 300 wavefronts, independent of training and reused for comparisons |
+| Random seeds | Base/initial phase 42; training 43; evaluation 44; patch sampling 45 |
+| Full ASM sampling | Zero-padding by 2 along each axis, followed by central cropping; no frequency window |
+| Tiled shifted ASM sampling | 64 x 64 tiles; zero-padding by 2 along each axis; band limit with a soft mask, transition parameter 16 frequency pixels, boundary weight 0.5, Nyquist endpoint averaging enabled |
+
+The training generator continues from seed 43 across iterations; it is not
+reseeded at every iteration. Evaluation resets its independent generator so
+initial, final, and periodic evaluations use the same wavefronts without
+advancing the training generator. Patch sampling uses a separate generator.
+
+Earlier coherent patch experiments include a fixed learning rate of 0.02 and
+some scheduled learning rates; do not apply the incoherent reference rate to
+those results. Experimental records, rather than a common assumed rate, are
+authoritative.
+
+### Historical parameter examples
 
 Examples of previously investigated conditions:
 
@@ -59,18 +135,29 @@ Examples of previously investigated conditions:
 
 These are examples, not mandatory defaults.
 
+## Accuracy considerations and comparison policy
+
+- Compare propagation methods using identical holograms and incident wavefronts, and use common display scales. Keep fixed-hologram propagation comparisons distinct from comparisons of separately optimized holograms.
+- Similar mean screen intensities do not establish matching intermediate complex fields or coherence. Check the amplitude-to-phase propagation separately when its accuracy matters.
+- Full ASM is a numerical reference, not an automatically exact physical solution. Sampling, padding, finite apertures, and cropping can affect results; central cropping after Zh represents the finite phase-hologram aperture.
+- Tiled shifted ASM uses local FFTs and band limits. Agreement at one geometry does not guarantee accuracy for other distances, tile sizes, masks, or inputs. A lower target MSE alone does not prove a more accurate propagation model.
+- Stochastic patches may extend outside the screen. Only target-overlapping pixels contribute to the loss; pixels outside the target are not trained toward zero. A correction equalizes mean pixel weighting, but does not by itself establish an unbiased estimate of full-screen shifted-ASM MSE because the propagation approximation can depend on patch position.
+- Assess reconstruction quality, complex-field error where relevant, power, runtime, and measured peak memory separately. Use full-screen evaluation when reporting stochastic optimization results.
+
 ## Development environments
 
 ### Mac
 
-Primary portable development machine.
+Primary portable development machine for routine code development, lightweight
+experiments, and research discussion.
 
 Project location:
 ~/Documents/20264A/堀崎研/incoherent_cgh
 
 ### Windows
 
-Home desktop used for remote research and GPU computation.
+Home desktop used for large experiments and GPU computation. Experiments can
+be requested remotely through Windows Codex from a smartphone.
 
 Hardware:
 - Intel Core i7-12700
@@ -90,10 +177,12 @@ WSL2 local working directory:
 Python interpreter (relative to the working directory):
 .venv/bin/python
 
-Run computations locally inside WSL2, outside cloud-synced folders.
+Run Windows computations locally inside WSL2, outside cloud-synced folders.
 Do not compute directly on Google Drive.
 
-GPU execution should be verified before relying on it.
+GPU computation is available on Windows. Verify CUDA use and record the actual
+device for each run; further parallelization and memory-efficiency improvements
+remain research and implementation tasks, rather than prerequisites for GPU use.
 
 ## Synchronization strategy
 
@@ -110,7 +199,7 @@ Google Drive:
 - Experimental results
 - CSV and JSON outputs
 
-Google Drive experiments destination:
+Google Drive experiments destination on Windows WSL2:
 /mnt/g/マイドライブ/堀崎研/incoherent_cgh/experiments/
 
 After completing computation locally, copy only necessary deliverables:
@@ -127,7 +216,7 @@ Do not commit large generated files or virtual environments to Git.
 
 1. Receive research instructions from Mac or smartphone.
 2. Develop or modify code using Codex.
-3. Execute computational experiments on Windows WSL2.
+3. Execute lightweight experiments on Mac and large/GPU experiments on Windows WSL2; identify the environment used for each run.
 4. Use GPU acceleration where appropriate.
 5. Validate results and generate figures.
 6. Prepare presentation slides when requested.
@@ -136,7 +225,7 @@ Do not commit large generated files or virtual environments to Git.
 
 ## Research presentations
 
-- Use English for laboratory presentation slides unless otherwise specified.
+- Use Japanese for research presentation slides unless otherwise specified.
 - Clearly distinguish Level 1 and Level 2; keep content at the same level conceptually parallel.
 - Do not use Level 3 as a general rule.
 - Clearly distinguish experimental conditions, results, and discussion.
@@ -155,6 +244,16 @@ For each important experiment, record:
 - Output file locations
 
 Never fabricate experimental results.
+
+## Open research and implementation tasks
+
+- Extend the reference experimental evaluation to two screens, building on the implemented shared-hologram, two-screen model.
+- Evaluate full ASM at Zh with independently selected screen propagation methods, and investigate how intermediate complex-field errors affect final intensity.
+- Measure runtime and peak memory for batched, sequential, and stochastic propagation under comparable conditions; do not infer memory savings solely from tile size or execution order.
+- Improve GPU throughput through wavefront/FFT batching and suitable tile grouping, and investigate memory-efficient or out-of-core forward/backward execution.
+- Consider multi-GPU wavefront or tile distribution as future work. Preserve the global mean-intensity objective and one optimizer update per iteration; multi-GPU execution is not part of the current incoherent implementation.
+- If wavefront generation is distributed, design reproducible seeds using stable iteration/wavefront identifiers. Do not assume a changed RNG scheme or CPU/GPU backend reproduces the existing CPU stream exactly.
+- Study convergence and accuracy as wavefront count, geometry, sampling, padding, tile size, and masks change, including stochastic output-patch sampling.
 
 ## Important notes
 
