@@ -1,0 +1,157 @@
+# インコヒーレント光の実験
+
+## 距離と光学系
+
+| 表記 | 区間 | CLI | Python引数 |
+|---|---|---|---|
+| Zh | 振幅面→位相面 | `--zh` | `zh` |
+| Z1 | 位相面→スクリーン1 | `--z1` | `z1` |
+| Z2 | 位相面→スクリーン2 | `--z2` | `z2` |
+
+両スクリーンは同じ位相面から分岐します。スクリーン2はスクリーン1を経由しません。
+`Z2=None`（`--z2`未指定）なら1面です。既定値はZh=0.03 m、Z1=0.05 mです。
+2面にする場合はZ2の距離を指定します。目標2の既定画像はmandrillです。
+
+旧コードの `z1`（振幅面→位相面）は現在のZh、旧`z2`は現在のZ1に対応します。
+同じ1面条件を指定する新しいCLIは `--zh 0.03 --z1 0.05` です。
+新しい設定ファイルは `geometry_schema=2` と `Zh`、`Z1`、`Z2` を保存します。
+旧設定ファイルを読み込む場合は、`normalize_run_config` がこの対応で変換します。
+
+## 区間ごとの伝播方法
+
+| 区間 | 選択肢 |
+|---|---|
+| `--method-zh` | `asm`、`shifted` |
+| `--method-z1` | `asm`、`shifted`、`sampled_shifted`（逆問題のみ） |
+| `--method-z2` | `asm`、`shifted`、`sampled_shifted`（逆問題のみ） |
+
+`asm`は通常ASM、`shifted`は全入力タイル→全出力タイルのshifted ASMです。
+`sampled_shifted`は、反復ごとに出力パッチを選び、そのパッチだけへ全入力タイルから伝播します。
+Zhはどの場合も全位相面まで計算します。各区間の方法は独立に指定できます。
+
+共有タイル設定は `--tile-size 64 --pad-factor 2 --mask-type soft --mask-delta-pixels 16`、
+帯域制限あり・Nyquist端点平均ありです。`--no-bandlimit`、`--no-nyquist-average` で無効化できます。
+Nはタイルサイズで割り切れる必要があります（全区間asmならこの制約はありません）。
+通常ASMには周波数窓を掛けず、各辺2倍のゼロパディングと中央切り出しを行います。
+Zh後の切り出しは、有限サイズの位相ホログラム開口に対応します。
+
+## 逆問題の入口
+
+ファイル名は既定条件の違いです。どの入口からも各区間の方法を変更できます。
+
+スクリーンごとの目標画像は、各実行ファイル先頭の次の2行で選びます。
+
+```python
+TARGET_IMAGE_PATH_Z1 = PROJECT_ROOT / 'data' / 'targets' / 'pepper.tiff'
+TARGET_IMAGE_PATH_Z2 = PROJECT_ROOT / 'data' / 'targets' / 'mandrill.tiff'
+```
+
+`TARGET_IMAGE_PATH_Z1` がスクリーン1、`TARGET_IMAGE_PATH_Z2` がスクリーン2の画像です。
+画像2は `Z2` を設定した場合だけ使用します。実行時の `--target1` / `--target`、`--target2` は、
+ファイル先頭の指定より優先します。
+
+| ファイル | Zh | Z1 / 有効時のZ2 | 勾配計算 |
+|---|---|---|---|
+| `inverse_asm.py` | asm | asm | 全波面の自動微分 |
+| `inverse_shifted_asm.py` | shifted | shifted | 波面を分割して再計算 |
+| `inverse_sampled_shifted_asm.py` | asm | sampled_shifted | 波面を分割して再計算 |
+
+```bash
+# 1面: Zhは通常ASM、Z1は全タイルshifted ASM
+.venv/bin/python example_inc/inverse_asm.py --zh 0.03 --z1 0.05 --method-zh asm --method-z1 shifted
+
+# 2面: Zhは通常ASM、Z1はshifted、Z2は通常ASM
+.venv/bin/python example_inc/inverse_shifted_asm.py --zh 0.03 --z1 0.05 --z2 0.07 --method-zh asm --method-z1 shifted --method-z2 asm --target2 data/targets/mandrill.tiff
+
+# 2面: スクリーン1のみ出力パッチをサンプリング
+.venv/bin/python example_inc/inverse_sampled_shifted_asm.py --zh 0.03 --z1 0.05 --z2 0.07 --method-z1 sampled_shifted --method-z2 asm
+```
+
+プロジェクト直下 `incoherent_cgh/` で実行します。
+既定のN=256、波長633 nm、ピッチ10 µm、1000反復、Adam学習率は振幅・位相とも0.05です。
+画素ごとの振幅aを全画素1、位相θをランダムで初期化します。
+aとθは全スクリーン・全波面で共有し、Adam更新後にaを0〜4へクリップ、θを0〜2πへ折り返します。
+スクリーンごとの目標強度はそれぞれ最大値1にします。目標1は `--target` / `--target1`、目標2は `--target2` です。
+
+各反復で学習用30波面を生成します。入射は振幅1・画素ごとに独立な一様ランダム位相です。
+学習用生成器seed=43は全反復で連続使用します（基本seed=42の場合）。
+1波面のタイル寄与は複素振幅で足してから強度化し、異なる波面の強度を平均します。
+損失はスクリーンごとの「平均強度と目標のMSE」の和です。
+再構成強度は正規化・クリップせず、表示だけ0〜1の共通スケールを使います。
+
+`--gradient-mode direct` は全波面の計算グラフを保持します。
+`--gradient-mode recompute` はまず勾配なしで平均強度を作り、同じ波面で再計算して勾配を蓄積します。
+`--train-batch-size` はrecompute時に同時に微分する波面数（既定1）です。
+2面の勾配を合計してからAdamを1回更新します。バッチごとのMSEやAdam更新には置き換えません。
+全体波面・ホログラム・タイル伝達関数は保持する実装で、out-of-core方式ではありません。
+
+評価は学習とは別のseed=44で300波面を使い、初期・最終・定期評価で同じ波面を再現します。
+`--train-wavefronts`、`--eval-wavefronts`、`--eval-batch-size` で変更できます。
+`--full-eval-interval` は更新何回ごとに全体評価するかを指定します（0で途中評価なし）。
+サンプリング用入口では既定100回ごとです。評価は学習の乱数列を進めません。
+
+## 出力パッチの確率的サンプリング
+
+`--patch-sampling random_partial`（既定）は従来のrandom_patch2方式です。
+P=`tile-size`、N=`size` として原点を各軸 `1-P`〜`N-1` から一様に選びます。
+パッチは画像外へはみ出せます。元の座標でshifted ASM伝播し、目標と重なる部分のみを損失へ含めます。
+パッチ外を目標0として学習することはしません。
+
+基本のパッチ損失の分母はP²です。通常の全面MSEと画素の平均重みを揃えるため、
+random_partialではさらに `(N+P-1)^2/N^2` を掛けます。これは従来の補正なしパッチ損失との相違点です。
+パッチ位置によって伝播の近似自体が変わるので、この補正だけで全面shifted ASMのMSEの不偏推定になるとは限りません。
+`--patch-sampling grid` はN/P個ずつのタイル格子から一様に選び、補正係数は1です。
+
+2面ともサンプリングする場合、既定では同じ原点を使います。
+`--no-shared-patch-origin` でスクリーンごとに独立に選択できます。
+パッチ原点の生成器は基本seed+3（既定45）で、照明波面の生成器と分離しています。
+各反復内では全M波面と2回の伝播で同じパッチを使います。
+非サンプリングのスクリーンは、同じ反復でも全面の損失を使います。
+評価時はサンプリング設定のスクリーンも全面をタイルshifted ASMで再生します。
+
+## 保存と読み直し
+
+保存先は `outputs_inc/<実行ファイル名>/`、比較実験は `--output-dir` で別の保存先を指定します。
+`amplitude_hologram.npy` と `phase_hologram.npy` は共通のホログラムです。
+各スクリーンについて `target_Z1.npy`、`reconstructed_Z1.npy`、`initial_reconstructed_Z1.npy`、
+有効なら対応するZ2ファイルを保存します。
+Z1の別名として従来の `target_intensity.npy`、`reconstructed.npy`、`initial_reconstructed.npy` も残します。
+
+`quality_metrics.json` の `screens.Z1` / `screens.Z2` に面別の品質指標を保存します。
+`total_final_evaluation_mse` は両面のMSEの和です。従来の直下キーはZ1の別名です。
+通常ASMでの比較評価は全区間を通常ASMに替えたもので、最適化の損失には使いません。
+`--reference-pad-factor`（既定2）がこの比較だけに適用されます。
+
+`loss_history.csv` は更新前の目的関数と更新後の振幅統計、面別損失、サンプリング原点を記録します。
+`train_mse` は合計目的関数の旧来の列名で、サンプリング時は補正後のパッチ損失です。
+全面MSEは `evaluation_history.csv` を参照してください。
+画像・損失グラフ・実行条件も保存します。
+
+## 保存ホログラムの順伝播比較
+
+`tiled_shifted_asm.py` の先頭の `DATA_DIR` または `--data-dir` でホログラムを切り替えます。
+このファイルにも `TARGET_IMAGE_PATH_Z1`、`TARGET_IMAGE_PATH_Z2` があり、
+既定の `None` では保存された目標画像を使います。Pathを指定すると別の比較画像を選べます。
+振幅・位相の個別ファイルは `--amplitude-path`、`--phase-path` で指定できます。
+振幅は0〜4の(N,N)配列が必要で、再生時に値を変更しません。
+Zh/Z1/Z2・波長・ピッチ・評価波面数・seedは保存条件から引き継ぎ、CLIで上書きできます。
+`--single-screen` は保存条件が2面でもZ1だけを再生します。
+この比較ではZhの伝播を通常ASMに固定します。
+Z1/Z2は既定でshiftedで、`--method-z1` / `--method-z2` でasm/shiftedを選びます。
+比較図には各面で選んだ手法名（Full ASM / Tiled shifted ASM）を表示します。
+サンプリングで最適化した面は、再評価ではshiftedを指定します。
+タイルとマスク設定は最適化時の値に揃えてください。
+
+```bash
+.venv/bin/python example_inc/tiled_shifted_asm.py --data-dir outputs_inc/inverse_shifted_asm --method-zh asm --method-z1 shifted --method-z2 asm
+```
+
+同じ入射波面とホログラムを全区間通常ASMにも通し、面別に比較します。
+保存先は `outputs_inc/tiled_shifted_asm/<読み込み元フォルダ名>/` です。
+`selected_intensity_Z1.npy` / `Z2.npy` が選択した方法、`full_asm_intensity_Z1.npy` / `Z2.npy` が比較基準です。
+Z1には従来の `shifted_intensity.npy` などの別名も残します（現在は選択した区間構成の結果です）。
+元ファイルのパス・SHA-256、実行条件、品質指標、差分、比較図も保存します。
+
+共通処理は `optics/incoherent.py` と `optics/incoherent_experiment.py` に置いています。
+過去の実験は距離表記のみ移行し、元の設定は `run_config_legacy.json` に保存しています。
+実装時の小規模確認結果 `outputs_inc/validation/inverse_asm_smoke/` は通常の実験結果と区別しています。

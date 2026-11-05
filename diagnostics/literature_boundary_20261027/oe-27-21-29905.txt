@@ -1,0 +1,412 @@
+
+--- PDF PAGE 1 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29905
+Efficient algorithms for the accurate
+propagation of extreme-resolution holograms
+DAVID BLINDER1,2,* AND TOMOYOSHI SHIMOBABA3
+1Vrije UniversiteitBrussel (VUB),Dept. of Electronics and Informatics (ETRO), Belgium
+2imec, Belgium
+*dblinder@etrovub.be
+3GraduateSchoolof Engineering, Chiba University, 1-33 Yayoi-cho, Inage-ku, Chiba 263-8522, Japan
+Abstract: Display-sized full-parallax holograms with large viewing angles require resolutions
+surpassing tens of Gigapixels. Unfortunately, computer-generated holography is computationally
+intensive, particularly for these huge display resolutions. Existing algorithms designed for
+diﬀraction of typical Megapixel-sized holograms do not scale well for these large resolutions.
+Furthermore, since the holograms will not fit in the RAM of most of today’s computers, the
+algorithms should be modified to minimize disk access. We propose two novel algorithms
+respectively for short-distance and long-distance propagation, and accurately compute the
+diﬀractionofa17.2Gigapixelhologramonastandarddesktopmachine. Wereporta500-fold
+speedup over the reference rectangular tiling algorithm for the short-distance version, and a
+50-fold speedupforthelong-distanceversion.
+© 2019 Optical Society of America under the terms of the OSA Open Access Publishing Agreement
+1. Introduction
+Computer-generated holography (CGH) is concerned with eﬃcient and accurate algorithms for
+simulating numerical diﬀraction of coherent light through free space, and its interaction with
+materials. Becauseofthenatureofwaves,everypointin3Dspacecanpotentiallyaﬀectevery
+otherpoint,makingbrute-forcecalculationsgenerallytooslowformostapplications. Several
+CGHalgorithmsaddressthisissuebye.g. usingsparseapproximationsofpoint-spreadfunctions
+[1–4].
+Thisproblemisespeciallyimportantwhenthewavefrontresolutionbecomesverylarge. In
+this paper, we focus on holograms with extreme resolutions for display purposes [5]. To achieve
+displays of appreciable sizes with large viewing angles, these extreme resolutions are a necessity
+[6]. We target the eﬃcient implementation of wavefront propagation with resolutions surpassing
+1010 pixels.
+This operation is an instrumental part in many CGH algorithms, such as the Wavefront
+Recording Plane (WRP) method [7], multiplanar CGH [8–12], polygonal CGH [13–17] and
+ray-wavefrontconversion[18,19].
+Because these holograms will not fit into Random Access Memory (RAM), the computer will
+have to resort to some form of paging, i.e. use secondary storage such as a Hard Disk Drive
+(HDD)oraSolid-StateDrive(SSD),totemporarilystorepiecesofthehologramwhicharebeing
+computed. Thiswillformaperformancebottleneck,takingupasignificantpartofthecalculation
+time. Itisthereforeimportanttominimizeaccesstosecondarystorage. Ideally,thethealgorithm
+shouldstillbeusefulwhenbottleneckisdiﬀerent(e.g. adistributedsystem),orbeevenmore
+eﬃcientfor extremeresolution wavefronts for machineswith very large amountsof RAM.
+For large scale hologram propagation, the typical approach is to use rectangular tiling [20].
+Aftersubdividingthehologramintoequally-sizedtiles,everytileinthesourceplaneisnumerically
+diﬀractedtoeverytileinthedestinationplane(cf. Fig.1). Thiscanbeachievedwithlinearithmic
+complexity by means of shifted Fresnel diﬀraction [20], or by the shifted Angular Spectrum
+#368427 https://doi.org/10.1364/OE.27.029905
+Journal © 2019 Received 5 Jun 2019; revised 13 Sep 2019; accepted 23 Sep 2019; published 2 Oct 2019
+--- PDF PAGE 2 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29906
+Method(ASM)[21,22]. ThisprinciplewasusedforpolygonalCGHtocalculatea4Gigapixel
+hologram[13].
+Fig. 1. DiagramoftherectangulartilingalgorithmusingshiftedFresneldiﬀraction. The
+dark blue example tile inthe sourceplane has to be numerically propagated to every tile in
+thedestination plane. Thisprocess hastoberepeated over forevery source plane tile.
+Unfortunately,thisapproachwillhavesignificantlylargercomputationalcomplexitythana
+conventionalpropagationbecauseofthemany-to-manymappingofnumericallydiﬀractingall
+tiles. Thiswillbeexacerbatedbythemanyrequiredreadsandwritestothedisk. Thecomplexity
+can be found as follows: given a N ×N pixel hologram divided into k ×k tiles, we have k2
+propagations for every source tile to every k2 destination tiles with side length B= N
+k . This
+results in
+k4O B2 log(B2)= O k2N2 log B (1)
+computational complexity, because the Fast Fourier Transform (FFT) has O(nlog n)complexity
+for n samples.
+This becomes orders of magnitude slower than a single propagation of the entire hologram as
+k increases, if the hologram would have fit in RAM in its entirety; the latter would only have
+O(Nlog N)complexity, indicating thatthe formerapproach is sub-optimal.
+This problem was recently addressed in [19], where the authors proposed to use a ray-
+wavefront conversion technique to calculate a realistic ≈10 Gigapixel hologram computing a set
+of orthographic image projections of a 3D scene. However, the proposed method still introduces
+approximations, e.g. discretizing the scene into multiple views, similarly to a holographic
+stereogram. This makesthe algorithmis notgenerally applicable to all CGH use cases.
+Tothisend,novelalgorithmstobotheﬃcientlyandaccuratelycalculatediﬀractionoflarge
+holograms are proposed. The paper is structured as follows: section 2 introduces the new
+diﬀraction algorithms and analyzes their computational complexity. Section 3 details the
+implementation and program structure, and its integration in the a multi-WRP CGH algorithm as
+a use case example. In section 4, the algorithm time is measured for its various components and
+numerically reconstructed views are shown for the generated hologram. Finally, we conclude in
+section5.
+--- PDF PAGE 3 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29907
+2. Proposed diffraction algorithms
+The goal is to both minimize computational complexity and disk access when calculating multi-
+Gigapixel wavefronts. Several algorithms require multiple propagations between successive
+parallel planes, in particular the multi-WRP CGH algorithms [8,9] which we have implemented
+inthispaper. Animportantfactoristhepropagationdistanced: everywavefieldpointwillhavea
+limited region-of-influencewith radius wdeterminedby theopening angle θ:
+w = dtan(θ)= dtan sin−1 λ
+2p
+=
+4p2
+dλ
+−λ2 (2)
+using the identity tan(sin−1 x)=
+x
+√1−x2 , given a pixel pitch p and wavelength λ. This will impact
+thecomputational eﬃciencywithwhichthe diﬀraction operatorcan be implemented.
+We therefore consider two use cases: (1) where source tiles only aﬀect the corresponding
+destination tiles and their immediate neighbors, and (2) when every source plane pixel can aﬀect
+every destinationplanepixel. Both casesare described in thenext two subsections.
+2.1. Short-distance tiling-based diffraction
+Incased isrelativelysmall,wherehologramtilesonlyaﬀecttheirneighbors,wecanconstructan
+algorithmwhereeverytileneedonlybeprocessedonce. Intheproposedshort-distancealgorithm
+version, the tiles are processed sequentially from left to right, row per row. Calculations within a
+tilehappenontheGraphicsProcessingUnit(GPU)inparallel,andthealgorithmcomponents
+can be pipelinedacross successively processed tiles.
+Individual tiles can be numerically diﬀracted using any of the standard techniques. When
+d is very small, spatial convolution might be preferred. But for larger d, FFT-based methods
+will be faster. The type of transfer function can be freely chosen by the user; it only has to be
+computed once, and can then be re-used for all blocks (and even all layers in the multi-WRP
+algorithm). Forexample,onecouldusetheFFTtransformofanapodizedPSFasin[7],setto
+zero for pixels where the radius is larger than w to avoid aliasing. We instead use the ASM [23]
+by pre-computing the transfer function for a (B+ 2w)×(B+ 2w)block. Note that the ASM
+impulse response is not exactly zero for pixels with distance larger than w from the center, so
+thismaycausesmallerrorsattileedgesbecausetheFFTisacircularconvolution. Thiscanbe
+addressedbyincreasingthevalueusedforw,addingamargintothecomputedvalueof(2),orby
+apodizingthe precomputed impulse response inthe spatial domain.
+For every B ×B tile, the data is transferred from the host to the GPU and centered into a
+(B+ 2w)×(B+ 2w)block, where the rest is filled with zeros (cf. Fig. 2(a)). That way, the tile is
+automatically zeropadded for the subsequent diﬀraction. Then, the tile is transformed using a 2D
+FFT (on the GPU), multiplied with the precomputed transfer function, and transformed again by
+the 2D IFFT. However, this tile will still have to send and receive data from its neighboring tiles
+beforeobtainingthe finalvaluesof the diﬀracteddestinationplane.
+Todoso,intermediateGPUbuﬀersareproposedthatkeeppartsofthehologramtiles,encoding
+wavefieldsegmentsthatstillhavetoaﬀectothertiles. Theverticalbuﬀer (2w×Bpixels)will
+transferdatabetweensubsequenttiles,andthehorizontalbuﬀer (N ×2wpixels)transfersdata
+betweensubsequenttilerows.
+Thered grid delineateswhatparts of the finalwavefieldin the destination plane are known
+after the tile diﬀraction, and can thus be written back to disk. The algorithm pseudo-code is
+showninAlgorithm1. Forexample,considerthetileillustratedinFig.2(b). Afterdiﬀracting
+thesecondtile,thedatafromthefirsttileintheverticalbuﬀerisaddedtotheresultontheleft
+edge. Then,therightpartoftheblockiscopiedtotheverticalbuﬀer,overwritingtheprevious
+values (indicated in red). Since the second block is on the top row, no data needs to be added
+from the horizontal buﬀer. The bottom edge will then be copied to the corresponding part of the
+--- PDF PAGE 4 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29908
+Fig. 2. Diagram of the short-distance based diﬀraction algorithm. (a) Every tile has
+a region of influence, indicated by the red edge with edge width w. (b) The blue grid
+indicates the tiles that are transferred to the GPU for propagation. After diﬀraction, only the
+corresponding block in the overlapping red grid is known, as the remaining information will
+still be aﬀected by neighboring tiles. The horizontal and vertical buﬀers, denoted in red and
+greenrespectively,representthetemporarydatastoredontheGPUforsignallingdataacross
+subsequent tiles and tilerows.
+horizontal buﬀer (in green). Finally, the dark blue block (delineated by the red grid) is now fully
+computed,andcanbe transferredto thedisk.
+Algorithm 1 Short-distancetiling-based diﬀraction.
+procedure Short-distance Diffraction
+for y ∈{0,...,k−1}do
+for x ∈{0,...,k−1}do
+block ←zeropadded_diﬀraction(tile(x,y)) ◃Calculation ispipelined
+if x >0 then ◃If tile is not on left edge
+block[left]+= Vbuﬀer
+end if
+if y >0 then ◃If tile is not on top edge
+block[top]+= Hbuﬀer[x]
+end if
+write_part_to_disk(block,x,y) ◃Delegatedto separate thread
+if x <k−1 then ◃If tile is not on right edge
+Vbuﬀer ←block[right]
+end if
+if y <k−1 then ◃If tile is not on bottom edge
+Hbuﬀer[x]←block[bottom]
+end if
+end for
+end for
+end procedure
+--- PDF PAGE 5 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29909
+Algorithm 2 Long-distancestrip-based diﬀraction.
+procedure Phase_1
+for i ∈{0,...,m−1}do strip ←read_strip_with_zeropadding(i)
+strip ←FFT_1D(strip)
+strip ←transpose(strip)
+write_to_disk(strip,i)
+end for
+end procedure
+procedure Phase_2(Kernel)
+for i ∈{0,...,m−1}do strip ←read_strip_with_zeropadding(i)
+strip ←FFT_1D(strip)
+strip ∗= Kernel(i)
+strip ←IFFT_1D(strip)
+strip ←transpose(strip)
+write_to_disk(crop(strip), i)
+end for
+end procedure
+procedure Phase_3
+for i ∈{0,...,m−1}do strip ←read_strip(i)
+strip ←IFFT_1D(strip)
+write_to_disk(crop(strip), i)
+end for
+end procedure
+◃Can be pipelined / parallelized
+◃Can be pipelined / parallelized
+◃Can be pipelined/ parallelized
+procedure Large_Diffraction_ASM ◃Angular Spectrum Method
+Phase_1
+Phase_2(ASM
+_
+Kernel)
+Phase_3
+end procedure
+procedure Large_Diffraction_Fresnel ◃Fresnel Diﬀraction (separable)
+Phase_2(Fresnel
+_
+Phase_2(Fresnel
+_
+Kernel)
+Kernel)
+end procedure
+Everytile(andpixel)willonlyhavetobereadanwrittenonce,minimizingdiskaccessand
+guaranteeingoptimality. The computationalcomplexity is givenby the k2 FFTs, namely
+k2O (B+ 2w)2 log (B+ 2w)2
+= O (N + 2kw)2 log B+ 2w) ≈O N2 log B (3)
+when w isrelativelysmall.
+Thisalgorithmevenhasbettercomplexitythantheconventionaldiﬀractionoperatorusinga
+single big FFT, and can thus be used even when the complete N ×N hologram would entirely fit
+inRAM; it canoutperformthestandard diﬀraction operator, provided that w ≪N.
+--- PDF PAGE 6 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29910
+2.2. Long-distance strip-based diffraction
+When the diﬀraction distance d is large, the tile-based approach is not recommended; otherwise,
+all source tiles will aﬀect all destination tiles, requiring many reads and writes. Instead, a
+strip-based processing of the hologram is proposed, leveraging the separability of the Fourier
+transform. It is compatible with diﬀerent versions of the numerical Fresnel and ASM diﬀraction
+operators[24], includingthosewith diﬀerent pixel pitchesatsourceand destinationplanes.
+Fig. 3. Diagram of the Long-distance strip-based diﬀraction using ASM, with zeropadding.
+Thisversionusestwointermediatestoredversionsondisk. InPhase1,stripsarereadand
+directlytransferredonGPU,wheretheyarezeropadded,FFT-transformedandtransposed.
+Phase 2 is similar to the previous phase, but here the ASM transfer function is applied. The
+secondFFTisundone,andtheonlytherelevantdataissentbacktodiskaftertransposing
+thedataoncemore. ThefinalPhase3willundotheFFTfromPhase1,cropthedataand
+write the final hologram.
+--- PDF PAGE 7 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29911
+The implementation will depend on two main factors: whether zero-padding is needed to
+avoid aliasing (i.e. linearizing the otherwise circular convolution with the FFT), and whether the
+separableFresneldiﬀractionorthenon-separableASMisused. Whenthetransformisseparable,
+only2passesare needed,otherwise 3 passes are used (seeFig. 3).
+The procedure is detailed in Algorithm 2. The hologram is divided into strips along the
+dimension which is contiguous in memory, whose heights are chosen so that they comfortably fit
+in GPU memory. Zeropadding is applied on the GPU to minimize memory transfer. Then, data
+is transformed with a 1D (I)FFT, and can be multiplied element-wise with a transfer function
+dependingonthealgorithmphase. Ifapplicable,thedataistransposedonGPUbeforewriting
+it back to disk. This is to ensure contiguity of the transform along the other dimension, and
+reducingthecomplexityofthedatareads;otherwise,manypasseswouldhavetohappenoverthe
+same files containingtheprocessed strips toreaddata along theseconddimension.
+ThecomplexityisagaindeterminedbytheFFT,sinceallotheralgorithmcomponentshave
+linearcomplexity. Forthenon-paddedversions,weneed4N FFTsonN samples. Thezeropadded
+versionsrequire4N FFTson2N samplesfortheseparableFresneltransform,and6N FFTson2N
+samplesforthe non-separableASM. These allhave a computational complexity of O(Nlog N),
+equivalentto thecomplexity of standardFFT-based diﬀractionoperators.
+3. Implementation
+Theproposeddiﬀractionalgorithmsareintegratedinasimplifiedversionofthemulti-WRPCGH
+algorithm[9]. Theimplementedversionaccountsfordiﬀusereflectionsandocclusion,buthas
+no specular reflectionsorcolor(we usea single wavelength).
+Fig. 4. Summary of the multi-WRP algorithm. (a) Diagram of the main steps of the
+algorithm, depicting how thescene isdividedintoWRPzones, each containing itsownset
+of3Dpoints. TheLUTconsistsofentriesofvaryingsizes,dependingontheirrespective
+distancetotheWRPplane. (b)Exampleofasinglepointaccumulation,showingthereal
+part of the holographic signal. First the occlusion mask is applied on the point location,
+followed by theLUTentry addition atthatlocation.
+--- PDF PAGE 8 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29912
+The algorithm is summarized on Fig. 4: the volume spanning the 3D object is partitioned into
+slices along the z dimension, and a WRP is assigned to every segment in the middle. Each WRP
+will accumulate the light (and occlusion) contributions of every point within its segment (called
+the WRP zone). This is done using a Look-Up Table (LUT) containing small diﬀuse surface
+elements corresponding to a multitude of k quantized depth levels within every WRP. Every
+pointisrepresentedbyasmallsurfaceelementofσ×σpixels,whoseamplitudeismodulatedby
+a hamming windowand phase assigned randomlyfor every pixel fromthe uniform distribution
+U(0,2π). The element is then propagated to the diﬀerent relative quantization depths zk and
+storedintheLUT.Thedimensionsare(wk + σ)×(wk + σ),wherewk willdependonthedistance
+totheWRPzk asper(2).
+The LUT can be reused for every subsequent WRP. 8 diﬀerent random phase instances are
+usedperquantizationleveltoreducemutualcoherencebetweensame-distanceelements[25]. To
+apply occlusion, a multiplicative attenuating mask is used to block a small amount of light from
+thescene behindforevery 3Dpoint.
+ThealgorithmstartsatthefurthestWRP#1,andprogressivelypropagatestosubsequentWRPs
+using the short-distance tiling-based diﬀraction operator. Once the final WRP #W is reached and
+processed, the long-distance strip-based diﬀraction operator is used to reach the hologram plane.
+The algorithm has been implemented in a C++17 multithreaded environment, with CUDA
+10.1forthecalculationsdoneontheGPU.Themainprogramcomponentsforthemulti-WRP
+algorithmareillustrated onFig.5, and dothe following:
+• Blockloader: thisobjectwilltransparently(pre-)loadandwritewavefieldblockstodisk
+usingabuﬀerinRAM.Thisenableseﬃcientmultiplereadsandwritestothesametile,
+and the buﬀersize can scale withthe available amount ofRAM.
+• Pointcloud processor: will read pointcloud chunks from disk and preprocess them for the
+LUTadders. Thisinvolvesconvertingthe3Dpositionstomemoryaddressesandoﬀsets,
+and assigning points tomultipletileswhenthe LUT entries overlap with thetile edges.
+• LUT adders: multiple threads will alternatingly apply occlusion masks and add LUT
+entriestoseveral hologram tilesinparallel, usingthe dataprovidedbythe Blockloader.
+• TilePropagators: multiplethreadsonGPUwillcalculatelocalASMmethods(orother
+convolutions) on diﬀerent tiles in a pipelined fashion. Mutexes ensure that the accesses to
+theedge buﬀers happensinthe correctsequence. (cf. Algorithm 1)
+Fig. 5. Schematic of the main program components. The left region contains components
+running on the CPU, the right region contains those who run on GPU. The annotated black
+arrows indicatehowthe components communicatewith each other.
+--- PDF PAGE 9 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29913
+• StripPropagators: computethevarious1DFFTs,zeropaddingandtransposesonhologram
+strips as detailed inAlgorithm 2.
+In our implementation, 4 threads are assigned to the LUT adders as well as to the propagators.
+The long-distance propagation phase is simpler, which does only involve the Blockloader on
+CPU andmultiple strip-basedpropagators on GPU.
+4. Experiments
+We calculated a hologram with a wavelength of λ= 532nm and a pixel pitch of p = 0.8 µm.
+The resolution was 128K ×128K pixels, totalling to 17.2 Gigapixels. The resulting physical
+dimensionsare10.5×10.5cm,with aviewingangle of 38.8degrees.
+The algorithm ran on a machine with a AMD Ryzen 7 2700 processor, 32 GB of RAM, a
+GeForce RTX 2070 GPU, a CSSD-M2B02TPG2VN 2TB SSD as a disk with a Windows 10 OS.
+The scene was composed of the Bi-plane point cloud, consisting of 1 million points with
+associated intensities for the point color. The plane was centered laterally to match the hologram
+center,anddisplacedtobe20cmfromthehologramplane. Thedimensionsoftheplanealong
+themain axes are 63×73×99 mm. Thescene setupis shown on Fig. 6.
+Fig. 6. Diagramofthescenegeometry(nottoscale). (a)frontview,showingtheplane’s
+lateral dimensions. (b) top view, showing the distance to the hologram plane and the depth
+ofthe model.
+The algorithm was configured to use 80 WRP planes, equidistantly placed across the point
+cloud volume with mutual spacings of 1.3 mm. The LUT consisted of 60 quantization levels,
+using surface elements with a 24×24 pixel window, with 8 diﬀerent random phase instances
+perquantizationlevel. Theusedocclusionmaskisa64×64pixelwide2DinvertedHamming
+window; theoptimal maskparameterswilldependi.a. onthepointclouddensity, (wavelength,
+pixel pitch and hologramdimensions)[8].
+For reference, we compare the calculation times with the standard rectangular tiling approach
+usingShiftedFresneldiﬀraction[20],whichwasimplementedintheCWOlibrary[24]usingthe
+GPU. We used the same tile size of 8192×8192 pixels both for the rectangular tiling as well as
+fortheproposedshort-distancetiling-baseddiﬀractiontechnique. Thelong-distancetechnique
+used zeropadding, ASMand strip heights of 256 pixels each.
+--- PDF PAGE 10 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29914
+For the previously specified hologram dimensions, the calculation time of a single diﬀraction
+operator was 3.6 minutes for the short-distance technique, 35.3 minutes for the long-distance
+techniqueand took30 hoursfor thereferencerectangulartilingmethod.
+Thetotalrunningtimeofthemulti-WRPalgorithmwas6hoursand51minutes. Thisconsisted
+of the joint LUT additions and 80 short-distance propagations for the WRPs, followed by a
+long-distancepropagation. Ifwecomparethistothe(extrapolated)timeof100daysitwouldtake
+when usingtiling-baseddiﬀraction, theproposed algorithmisasignificantimprovement. We
+show threerendered views from the CGH on Fig. 7; these were computed by taking a vertically
+centered 8192×8192 square crop at the left side, middle and right side of the hologram like
+in [9], equivalent to setting the rest of the hologram to 0. Then, they were backpropagated at
+z = 27.0 mmusingthe long-distanceASMalgorithm, takingtheabsolutevalueanddownscaling
+toobtainthe resulting images.
+Fig. 7. Threerenderedviewstakenfromthesamehologram,backpropagatedatz = 27.0 mm.
+5. Conclusion
+We propose two novel algorithms for the eﬃcient numerical propagation of wavefields with
+extremelyhighresolutions. ThisisanintegralbuildingblockofmanyCGHalgorithms,often
+being the most calculation-heavy component. We report large speed gains over the standard
+rectangulartilingbasedmethod,witha500-foldspeedupforshort-distancetiling-baseddiﬀraction,
+anda50-foldspeedupforlong-distancestrip-baseddiﬀraction. Thisworkcanhaveanimpact
+beyondCGHfordisplaypurposes,orevensimulatediﬀractionforapplicationsatnon-optical
+wavelengthswhere the far-fieldapproximation is not applicable.
+Funding
+FP7Ideas: EuropeanResearchCouncil(617779);JapanSocietyforthePromotionofScience
+(19H01097, 19H04132).
+Acknowledgments
+The Biplanepoint cloudmodeliscourtesy of ScanLAB Projects.
+References
+1. M.Yamaguchi,H.Hoshino,T.Honda,andN.Ohyama,“Phase-addedstereogram: calculationofhologramusing
+computer graphics technique,” Proc. SPIE 1914, 25–31 (1993).
+2. H.Kang,E.Stoykova,andH.Yoshikawa,“Fastphase-addedstereogramalgorithmforgenerationofphotorealistic3d
+content,” Appl. Opt. 55(3), A135–A143 (2016).
+--- PDF PAGE 11 ---
+Research Article Vol. 27, No. 21 / 14 October 2019 / Optics Express 29915
+3. T. Shimobaba and T. Ito, “Fast generation of computer-generated holograms using wavelet shrinkage,” Opt. Express
+25(1), 77–87 (2017).
+4. D.Blinder,“Directcalculationofcomputer-generatedhologramsinsparsebases,”Opt.Express27(16),23124–23137
+(2019).
+5. J.Y.Son,H.Lee,B.R.Lee,andK.H.Lee,“Holographicandlight-fieldimagingasfuture3-ddisplays,”Proc.IEEE
+105(5), 789–804 (2017).
+6. D. Blinder, A. Ahar, S. Bettens, T. Birnbaum, A. Symeonidou, H. Ottevaere, C. Schretter, and P. Schelkens, “Signal
+processing challenges for digital holographic video display systems,” Signal Process. Image Commun. 70, 114–130
+(2019).
+7. T. Shimobaba, N. Masuda, and T. Ito, “Simple and fast calculation algorithm for computer-generated hologram with
+wavefront recording plane,” Opt. Lett. 34(20),3133–3135 (2009).
+8. A. Symeonidou, D. Blinder, A. Munteanu, and P. Schelkens, “Computer-generated holograms by multiple wavefront
+recording plane method with occlusion culling,” Opt. Express 23(17), 22149–22161 (2015).
+9. A. Symeonidou, D. Blinder, and P. Schelkens, “Colour computer-generated holography for point clouds utilizing the
+phong illumination model,” Opt. Express 26(8), 10282–10298 (2018).
+10. A.Gilles,P.Gioia,R.Cozot,andL.Morin,“Hybridapproachforfastocclusionprocessingincomputer-generated
+hologram calculation,” Appl. Opt. 55(20), 5459–5470 (2016).
+11. A.GillesandP.Gioia,“Real-timelayer-basedcomputer-generatedhologramcalculationforthefouriertransform
+optical system,” Appl. Opt. 57(29), 8508–8517(2018).
+12. H. Zhang, L. Cao, and G. Jin, “Three-dimensional computer-generated hologram with fourier domain segmentation,”
+Opt. Express27(8), 11689–11697 (2019).
+13. K. Matsushima and S. Nakahara, “Extremely high-definition full-parallax computer-generated hologram created by
+the polygon-based method,” Appl. Opt. 48(34), H54–H63 (2009).
+14. K. Matsushima, M. Nakamura, and S. Nakahara, “Silhouette method for hidden surface removal in computer
+holography and its acceleration using the switch-back technique,” Opt. Express 22(20), 24450–24465 (2014).
+15. H.-J.YeomandJ.-H.Park,“Calculationofreflectancedistributionusingangularspectrumconvolutioninmesh-based
+computer generated hologram,” Opt. Express 24(17),19801–19813 (2016).
+16. M.Askari,S.-B.Kim,K.-S.Shin,S.-B.Ko,S.-H.Kim,D.-Y.Park,Y.-G.Ju,andJ.-H.Park,“Occlusionhandling
+using angular spectrum convolution in fully analytical mesh based computer generated hologram,” Opt. Express
+25(21), 25867–25878 (2017).
+17. J.-P.LiuandH.-K.Liao,“Fastocclusionprocessingforapolygon-basedcomputer-generatedhologramusingthe
+slice-by-slice silhouette method,” Appl. Opt. 57(1), A215–A221 (2018).
+18. K. Wakunami, H. Yamashita, and M. Yamaguchi, “Occlusion culling for computer generated hologram based on
+ray-wavefront conversion,” Opt. Express 21(19), 21811–21822 (2013).
+19. S. Igarashi, T. Nakamura, K. Matsushima, and M. Yamaguchi, “Eﬃcient tiled calculation of over-10-gigapixel
+holograms using ray-wavefront conversion,” Opt. Express 26(8), 10773–10786 (2018).
+20. R. P. Muﬀoletto, J. M. Tyler, and J. E. Tohline, “Shifted fresnel diﬀraction for computational holography,” Opt.
+Express 15(9), 5631–5640 (2007).
+21. K. Matsushima, “Shifted angular spectrum method for oﬀ-axis numerical propagation,” Opt. Express 18(17),
+18453–18463 (2010).
+22. Y.-H. Kim, C.-W. Byun, H. Oh, J.-E. Pi, J.-H. Choi, G. H. Kim, M.-L. Lee, H. Ryu, and C.-S. Hwang, “Oﬀ-axis
+angular spectrum method with variable sampling interval,” Opt. Commun. 348, 31–37 (2015).
+23. J. W. Goodman, Introduction to Fourier Optics(W.H. Freeman, 2017).
+24. T. Shimobaba, J. Weng, T. Sakurai, N. Okada, T. Nishitsuji, N. Takada, A. Shiraki, N. Masuda, and T. Ito,
+“Computational wave optics library for C++: CWO++ library,” Comput. Phys. Commun. 183(5), 1124–1138 (2012).
+25. A. Symeonidou, D. Blinder, A. Ahar, C. Schretter, A. Munteanu, and P. Schelkens, “Speckle noise reduction for
+computer generated holograms of objects with diﬀuse surfaces,” Proc. SPIE 9896, 98960F (2016).

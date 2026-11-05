@@ -1,0 +1,9 @@
+{'case': 'flat', 'production_energy_ratio': 3.6602495952885103, 'common_kernel_energy_ratio': 0.9759649535373391, 'common_vs_full_relative_error': 2.840909857869127e-16}
+{'case': 'random_phase', 'production_energy_ratio': 0.6831577361298501, 'common_kernel_energy_ratio': 0.6650680879469533, 'common_vs_full_relative_error': 5.019240132939242e-16}
+{'case': 'fixed', 'production_energy_ratio': 2.4094496815402255, 'common_kernel_energy_ratio': 0.9147477222677728, 'common_vs_full_relative_error': 3.819522222341656e-16}
+{'case': 'random', 'production_energy_ratio': 2.6986180533604185, 'common_kernel_energy_ratio': 0.8943276125599893, 'common_vs_full_relative_error': 3.8509504331459433e-16}
+{'method': 'original', 'iterations': 30, 'unconstrained_energy_gain': 4.178785559118495, 'zero_lines_removed_energy_gain': 2.8371508136882517, 'zero_lines_removed_residual': 5.883287492045276e-17}
+{'method': 'half', 'iterations': 30, 'unconstrained_energy_gain': 2.836327017711554, 'zero_lines_removed_energy_gain': 2.837150813688252, 'zero_lines_removed_residual': 5.337702359527012e-17}
+{'method': 'strict', 'iterations': 30, 'unconstrained_energy_gain': 3.9972263708861884, 'zero_lines_removed_energy_gain': 2.8371508136882526, 'zero_lines_removed_residual': 7.903701912459494e-17}
+{'method': 'common_kernel', 'iterations': 30, 'unconstrained_energy_gain': 0.9998482261496682, 'zero_lines_removed_energy_gain': 0.9998470280651031, 'zero_lines_removed_residual': 5.3451038723746496e-17}
+Saved operator_results.json

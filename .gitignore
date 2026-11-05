@@ -1,0 +1,37 @@
+# Python virtual environments
+.venv/
+.venv_old/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# macOS
+.DS_Store
+
+# Editor settings
+.vscode/
+
+# Generated outputs
+outputs/
+outputs_inc/
+
+# Research data (stored in Google Drive)
+data/
+
+# Diagnostic generated files
+diagnostics/**/*.png
+diagnostics/**/*.jpg
+diagnostics/**/*.npy
+diagnostics/**/*.npz
+diagnostics/**/*.csv
+diagnostics/**/*.json
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key

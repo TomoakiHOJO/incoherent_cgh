@@ -1,0 +1,75 @@
+initial full-field loss = 0.218747
+step    0, patch loss = 0.032045, amplitude = 0.980199
+step   99, patch loss = 0.004163, full loss = 0.029054, amplitude = 0.776616
+step  100, patch loss = 0.015600, amplitude = 0.775536
+step  199, patch loss = 0.001534, full loss = 0.024550, amplitude = 0.775847
+step  200, patch loss = 0.029833, amplitude = 0.779489
+step  299, patch loss = 0.011765, full loss = 0.022298, amplitude = 0.748678
+step  300, patch loss = 0.020609, amplitude = 0.745775
+step  399, patch loss = 0.004063, full loss = 0.023969, amplitude = 0.824467
+step  400, patch loss = 0.011163, amplitude = 0.825174
+step  499, patch loss = 0.003047, full loss = 0.016109, amplitude = 0.783398
+step  500, patch loss = 0.006969, amplitude = 0.780783
+step  599, patch loss = 0.004641, full loss = 0.014323, amplitude = 0.787144
+step  600, patch loss = 0.007211, amplitude = 0.784961
+step  699, patch loss = 0.009323, full loss = 0.012548, amplitude = 0.796226
+step  700, patch loss = 0.004181, amplitude = 0.797378
+step  799, patch loss = 0.011374, full loss = 0.011724, amplitude = 0.800924
+step  800, patch loss = 0.000531, amplitude = 0.800684
+step  899, patch loss = 0.007661, full loss = 0.011201, amplitude = 0.785322
+step  900, patch loss = 0.011293, amplitude = 0.787894
+step  999, patch loss = 0.001461, full loss = 0.011434, amplitude = 0.810122
+step 1000, patch loss = 0.001728, amplitude = 0.811633
+step 1099, patch loss = 0.019616, full loss = 0.011451, amplitude = 0.776171
+step 1100, patch loss = 0.001690, amplitude = 0.775390
+step 1199, patch loss = 0.002039, full loss = 0.011902, amplitude = 0.817822
+step 1200, patch loss = 0.005678, amplitude = 0.813822
+step 1299, patch loss = 0.005776, full loss = 0.008871, amplitude = 0.800024
+step 1300, patch loss = 0.005540, amplitude = 0.797927
+step 1399, patch loss = 0.003119, full loss = 0.009399, amplitude = 0.794474
+step 1400, patch loss = 0.004477, amplitude = 0.792192
+step 1499, patch loss = 0.019408, full loss = 0.009103, amplitude = 0.798273
+step 1500, patch loss = 0.004203, amplitude = 0.802240
+step 1599, patch loss = 0.009584, full loss = 0.009430, amplitude = 0.812737
+step 1600, patch loss = 0.004632, amplitude = 0.812452
+step 1699, patch loss = 0.002162, full loss = 0.009999, amplitude = 0.784083
+step 1700, patch loss = 0.014908, amplitude = 0.786600
+step 1799, patch loss = 0.008180, full loss = 0.008351, amplitude = 0.806548
+step 1800, patch loss = 0.004484, amplitude = 0.806727
+step 1899, patch loss = 0.003888, full loss = 0.008746, amplitude = 0.807664
+step 1900, patch loss = 0.006850, amplitude = 0.809153
+step 1999, patch loss = 0.007526, full loss = 0.008481, amplitude = 0.806849
+
+=== Reconstruction Quality ===
+Final amplitude: 0.806849
+Final full-field loss: 0.008481
+MSE  : 0.0084806616
+PSNR : 20.715703 dB
+SSIM : 0.4650262
+Saved results to: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/nyquist_option_integration_20261029/replay_enabled
+{
+  "nyquist_average": true,
+  "reference": "/Users/hojo_tomoaki/Documents/20264A/\u5800\u5d0e\u7814/incoherent_cgh/outputs/stripe_mechanism_20261029/train_endpoint_average_zero_seed42",
+  "iterations": 2000,
+  "checked": {
+    "phase_hologram.npy": {
+      "bitwise_identical": true,
+      "max_absolute_difference": 0.0
+    },
+    "optimized_amplitude.npy": {
+      "bitwise_identical": true,
+      "max_absolute_difference": 0.0
+    },
+    "reconstructed_A.npy": {
+      "bitwise_identical": true,
+      "max_absolute_difference": 0.0
+    },
+    "patch_history.csv": {
+      "byte_identical": true
+    },
+    "full_evaluation_history.csv": {
+      "byte_identical": true
+    }
+  },
+  "new_option_recorded_in_run_config": true
+}

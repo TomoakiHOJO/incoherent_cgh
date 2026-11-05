@@ -1,0 +1,20 @@
+Device: cpu
+Phase: diagnostics/nyquist_option_integration_20261029/cli_inputs/phase.npy (opened as mmap inside measurement)
+Amplitude: diagnostics/nyquist_option_integration_20261029/cli_inputs/amplitude.npy
+N=8, TILE=4, PAD_FACTOR=2, BANDLIMIT=True, OUTPUT_MODE=direct
+For fair comparison, run one plane per invocation and run full ASM in a separate Python process.
+
+Benchmarking check, z=0.0003 m...
+check z=0.0003 m: output tile 1/4, tile=0.002 s, total=0.002 s, additional peak RSS=4.062 MiB
+check z=0.0003 m: output tile 2/4, tile=0.001 s, total=0.004 s, additional peak RSS=4.078 MiB
+check z=0.0003 m: output tile 3/4, tile=0.001 s, total=0.005 s, additional peak RSS=4.078 MiB
+check z=0.0003 m: output tile 4/4, tile=0.001 s, total=0.007 s, additional peak RSS=4.094 MiB
+check: status=success, end-to-end=0.013801 s, baseline RSS=189.406 MiB, peak RSS=193.500 MiB, additional peak RSS=4.094 MiB
+z=0.00 m: output tile 1/4
+z=0.00 m: output tile 2/4
+z=0.00 m: output tile 3/4
+z=0.00 m: output tile 4/4
+Verification check z=0.0003 m: relative L2 error=0, maximum absolute error=0
+Saved to: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/nyquist_option_integration_20261029/cli_forward_on
+Benchmark CSV: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/nyquist_option_integration_20261029/cli_forward_on/benchmark_results.csv
+Run summary: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/nyquist_option_integration_20261029/cli_forward_on/run_summary.json

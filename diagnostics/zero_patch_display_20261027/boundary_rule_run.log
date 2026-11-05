@@ -1,0 +1,17 @@
+Matplotlib is building the font cache; this may take a moment.
+{'case': 'flat', 'mode': 'inclusive', 'energy_ratio': 3.660249710083008, 'mse_to_target': 10.50393295288086, 'field_error_to_full': 0.9735575318336487, 'central_window_mean_intensity': 5.062068939208984}
+{'case': 'flat', 'mode': 'strict', 'energy_ratio': 0.18096709251403809, 'mse_to_target': 0.20981207489967346, 'field_error_to_full': 0.6339543461799622, 'central_window_mean_intensity': 0.06270568072795868}
+{'case': 'flat', 'mode': 'lower_closed', 'energy_ratio': 1.0905418395996094, 'mse_to_target': 0.5683311820030212, 'field_error_to_full': 0.3284676969051361, 'central_window_mean_intensity': 1.0003153085708618}
+{'case': 'flat', 'mode': 'upper_closed', 'energy_ratio': 1.0905417203903198, 'mse_to_target': 0.6318991184234619, 'field_error_to_full': 0.32847079634666443, 'central_window_mean_intensity': 1.0003153085708618}
+{'case': 'flat', 'mode': 'half_weight', 'energy_ratio': 1.0262501239776611, 'mse_to_target': 0.25272783637046814, 'field_error_to_full': 0.2050091177225113, 'central_window_mean_intensity': 1.0003153085708618}
+{'case': 'B_zero', 'mode': 'inclusive', 'energy_ratio': 2.6986183701317947, 'mse_to_target': 1.0561689138412476, 'field_error_to_full': 0.8391630053520203}
+{'case': 'B_zero', 'mode': 'strict', 'energy_ratio': 0.376730210775605, 'mse_to_target': 0.1773325502872467, 'field_error_to_full': 0.5666465163230896}
+{'case': 'B_zero', 'mode': 'lower_closed', 'energy_ratio': 0.9845244760999602, 'mse_to_target': 0.06061363220214844, 'field_error_to_full': 0.3128069043159485}
+{'case': 'B_zero', 'mode': 'upper_closed', 'energy_ratio': 0.9804601058207888, 'mse_to_target': 0.06777936220169067, 'field_error_to_full': 0.3187916576862335}
+{'case': 'B_zero', 'mode': 'half_weight', 'energy_ratio': 0.9320326530875692, 'mse_to_target': 0.025494471192359924, 'field_error_to_full': 0.2072155773639679}
+{'case': 'B_random_current', 'mode': 'inclusive', 'energy_ratio': 3.52379070839821, 'mse_to_target': 2.134448766708374, 'field_error_to_full': 0.9563416838645935}
+{'case': 'B_random_current', 'mode': 'strict', 'energy_ratio': 0.21462582544240594, 'mse_to_target': 0.25203394889831543, 'field_error_to_full': 0.6237602829933167}
+{'case': 'B_random_current', 'mode': 'lower_closed', 'energy_ratio': 1.0783063704904825, 'mse_to_target': 0.09663194417953491, 'field_error_to_full': 0.32565587759017944}
+{'case': 'B_random_current', 'mode': 'upper_closed', 'energy_ratio': 1.0810296908904802, 'mse_to_target': 0.13101692497730255, 'field_error_to_full': 0.3304145038127899}
+{'case': 'B_random_current', 'mode': 'half_weight', 'energy_ratio': 1.0168923536812553, 'mse_to_target': 0.03724745661020279, 'field_error_to_full': 0.20603694021701813}
+Central DC weight sums: {'inclusive': 9.0, 'strict': 1.0, 'lower_closed': 4.0, 'upper_closed': 4.0, 'half_weight': 4.0}

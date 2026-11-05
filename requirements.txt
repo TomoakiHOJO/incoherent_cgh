@@ -1,0 +1,5 @@
+matplotlib>=3.8
+numpy>=1.25
+pillow>=9
+scikit-image>=0.22
+torch>=2.0

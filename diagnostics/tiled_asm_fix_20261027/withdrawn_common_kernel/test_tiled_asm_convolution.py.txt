@@ -1,0 +1,105 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import torch
+
+from optics.propagation import AngularSpectrum
+from optics.tiled_asm_convolution import TiledASMConvolution
+
+
+class TiledASMConvolutionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.old_threads = torch.get_num_threads()
+        torch.set_num_threads(1)
+
+    @classmethod
+    def tearDownClass(cls):
+        torch.set_num_threads(cls.old_threads)
+
+    def reference(self, n, z, pad=2):
+        return AngularSpectrum(SimpleNamespace(nx=n, ny=n, lambdas=633e-9),
+                               z, 1e-5, 1e-5, pad_factor=pad)
+
+    def test_matches_full_complex_field_for_odd_even_and_different_grids(self):
+        torch.manual_seed(148)
+        for n, t, reference_pad, local_pad in [
+            (16, 4, 2, 2), (15, 5, 2, 2), (16, 4, 3, 3),
+            (16, 16, 2, 2), (16, 4, 1, 2), (8, 1, 2, 2),
+        ]:
+            with self.subTest(n=n, tile=t, reference_pad=reference_pad, local_pad=local_pad):
+                u = torch.randn((n, n), dtype=torch.complex128)
+                model = TiledASMConvolution(n, t, 633e-9, .03, 1e-5,
+                    reference_pad_factor=reference_pad, tile_pad_factor=local_pad)
+                torch.testing.assert_close(model(u), self.reference(n, .03, reference_pad)(u),
+                                           atol=2e-12, rtol=2e-12)
+
+    def test_no_energy_gain_for_flat_random_and_single_source_inputs(self):
+        torch.manual_seed(58)
+        n, t = 32, 8
+        flat = torch.ones((n, n), dtype=torch.complex64)
+        random = torch.randn((n, n), dtype=torch.complex64)
+        single = torch.zeros_like(flat)
+        single[8:16, 8:16] = 1
+        for z in (0., 1e-8, .03, .05, .1):
+            model = TiledASMConvolution(n, t, 633e-9, z, 1e-5)
+            for u in (flat, random, single):
+                with self.subTest(z=z):
+                    self.assertLessEqual(model(u).abs().square().sum().item(),
+                                         u.abs().square().sum().item() * (1 + 2e-6))
+
+    def test_zero_distance_is_identity_and_no_adjacent_tile_leak(self):
+        torch.manual_seed(9)
+        u = torch.randn((32, 32), dtype=torch.complex128)
+        zero = TiledASMConvolution(32, 8, 633e-9, 0., 1e-5)
+        torch.testing.assert_close(zero(u), u, atol=2e-14, rtol=2e-14)
+        near = TiledASMConvolution(64, 16, 633e-9, 1e-8, 1e-5)
+        tile = torch.ones((16, 16), dtype=torch.complex128)
+        leak = near.tile_to_tile(tile, 0, 16)
+        self.assertLess(float(leak.abs().square().sum()/tile.abs().square().sum()), 1e-9)
+
+    def test_gradients_match_full_asm_for_phase_and_log_amplitude(self):
+        torch.manual_seed(31)
+        initial = torch.rand((16, 16), dtype=torch.float64)
+        target = torch.rand((16, 16), dtype=torch.float64)
+        model = TiledASMConvolution(16, 4, 633e-9, .03, 1e-5)
+        ref = self.reference(16, .03)
+        gradients = []
+        for propagation in (model, ref):
+            phi = initial.clone().requires_grad_()
+            log_a = torch.tensor(-.3, dtype=torch.float64, requires_grad=True)
+            v = propagation(log_a.exp()*torch.exp(1j*phi))
+            loss = (v.abs().square()-target).square().mean()
+            gradients.append(torch.autograd.grad(loss, (phi, log_a)))
+        for actual, expected in zip(*gradients):
+            torch.testing.assert_close(actual, expected, atol=2e-12, rtol=2e-10)
+
+    def test_field_propagation_only_uses_local_ffts(self):
+        model = TiledASMConvolution(32, 8, 633e-9, .03, 1e-5)
+        u = torch.ones((32, 32), dtype=torch.complex64)
+        calls = []
+        fft2, ifft2 = torch.fft.fft2, torch.fft.ifft2
+
+        def tracked_fft(x, *args, **kwargs):
+            calls.append(tuple(x.shape[-2:]))
+            return fft2(x, *args, **kwargs)
+
+        def tracked_ifft(x, *args, **kwargs):
+            calls.append(tuple(x.shape[-2:]))
+            return ifft2(x, *args, **kwargs)
+
+        with patch.object(torch.fft, "fft2", tracked_fft), \
+             patch.object(torch.fft, "ifft2", tracked_ifft), \
+             patch.object(AngularSpectrum, "forward", side_effect=AssertionError("full input FFT")):
+            model(u)
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {(16, 16)})
+
+    def test_rejects_local_fft_that_would_wrap_linear_convolution(self):
+        with self.assertRaisesRegex(ValueError, "lag samples"):
+            TiledASMConvolution(32, 8, 633e-9, .03, 1e-5, tile_pad_factor=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

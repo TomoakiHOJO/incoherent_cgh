@@ -1,0 +1,12 @@
+initial full-field loss = 0.543440
+step    0, patch loss = 0.039815, amplitude = 0.980199
+step    3, patch loss = 0.083051, full loss = 0.409946, amplitude = 0.938002
+step    7, patch loss = 0.380058, full loss = 0.350257, amplitude = 0.901204
+
+=== Reconstruction Quality ===
+Final amplitude: 0.901204
+Final full-field loss: 0.350257
+MSE  : 0.35025687
+PSNR : 4.5561333 dB
+SSIM : 0.006307135
+Saved results to: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/random_patch2_20261028/smoke_256_random

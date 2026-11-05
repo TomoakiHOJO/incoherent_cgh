@@ -1,0 +1,132 @@
+"""Tiled propagation using blocks of ONE discrete full-plane ASM operator.
+
+The previous shifted-BLASM construction independently filtered every tile pair.
+Those blocks did not belong to one common convolution and could create energy.
+Here every pair uses h[output_origin - input_origin + output_local - input_local]
+from the SAME impulse response. Tile propagation uses only local FFTs; there
+is no field-dependent rescaling or normalization.
+
+This is block convolution, not the original shifted-BLASM algorithm. Setup
+currently builds a full-plane transfer function and impulse response. It is a
+correctness-first implementation, not an out-of-core kernel generator.
+"""
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace
+
+import torch
+from torch import nn
+
+from optics.propagation import AngularSpectrum
+from optics.shifted_asm import center_pad_shifted_asm_tile
+
+
+class TiledASMConvolution(nn.Module):
+    """Apply the same cropped ASM as AngularSpectrum by local convolutions.
+
+    ``reference_pad_factor`` sets the common discrete model (default FFT 2N).
+    ``tile_pad_factor`` sets the local convolution FFT (default FFT 2T).
+    Unlike a tile-pair bandlimit, changing the local FFT size >= 2T-1 does
+    not change the represented propagation operator.
+    """
+
+    def __init__(
+        self,
+        field_size: int,
+        tile_size: int,
+        wavelength: float,
+        z: float,
+        pitch: float,
+        *,
+        reference_pad_factor: int = 2,
+        tile_pad_factor: int = 2,
+    ) -> None:
+        super().__init__()
+        for name, value in (("field_size", field_size), ("tile_size", tile_size),
+                            ("reference_pad_factor", reference_pad_factor),
+                            ("tile_pad_factor", tile_pad_factor)):
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if field_size % tile_size:
+            raise ValueError("tile_size must divide field_size")
+        if tile_pad_factor * tile_size < 2 * tile_size - 1:
+            raise ValueError("tile FFT must contain the 2*tile_size-1 lag samples")
+        if not all(math.isfinite(v) for v in (wavelength, z, pitch)):
+            raise ValueError("optical parameters must be finite")
+        if wavelength <= 0 or pitch <= 0 or z < 0:
+            raise ValueError("wavelength and pitch must be positive; z must be nonnegative")
+
+        self.field_size = field_size
+        self.tile_size = tile_size
+        self.reference_pad_factor = reference_pad_factor
+        self.tile_pad_factor = tile_pad_factor
+        self.fft_size = tile_pad_factor * tile_size
+        self.reference_fft_size = reference_pad_factor * field_size
+
+        # Reuse the existing reference's exact frequency/phase conventions.
+        # Taking the inverse FFT in double precision also makes complex128
+        # comparisons accurate to that same discrete (possibly complex64) H.
+        cfg = SimpleNamespace(nx=field_size, ny=field_size, lambdas=wavelength)
+        reference = AngularSpectrum(cfg, z, pitch, pitch,
+                                    pad_factor=reference_pad_factor)
+        impulse = torch.fft.ifft2(reference.otf.to(torch.complex128))
+        self.register_buffer("impulse_response", impulse)
+        lag = torch.arange(-(tile_size - 1), tile_size, dtype=torch.long)
+        self.register_buffer("lags", lag, persistent=False)
+
+    def tile_to_tile(
+        self,
+        tile: torch.Tensor,
+        shift_row_pixels: int,
+        shift_column_pixels: int,
+    ) -> torch.Tensor:
+        """Propagate an input tile to one equally-sized integer-offset tile."""
+        t = self.tile_size
+        if tuple(tile.shape) != (t, t) or not torch.is_complex(tile):
+            raise ValueError(f"tile must be a complex {(t, t)} tensor")
+        if tile.dtype not in (torch.complex64, torch.complex128):
+            raise TypeError("tile must use complex64 or complex128")
+        if tile.device != self.impulse_response.device:
+            raise ValueError("tile and propagator must be on the same device")
+        if type(shift_row_pixels) is not int or type(shift_column_pixels) is not int:
+            raise TypeError("tile shifts must be integer pixel offsets")
+
+        # The only possible local point-to-point lags are -(T-1), ..., T-1.
+        # Embed these lags at their circular-convolution indices in the 2T FFT.
+        # All unused positions stay zero, preventing convolution wrap into crop.
+        lag = self.lags
+        q = self.reference_fft_size
+        values = self.impulse_response[
+            (shift_row_pixels + lag[:, None]) % q,
+            (shift_column_pixels + lag[None, :]) % q,
+        ].to(tile.dtype)
+        kernel = tile.new_zeros((self.fft_size, self.fft_size))
+        indices = lag % self.fft_size
+        kernel[indices[:, None], indices[None, :]] = values
+
+        padded, offset = center_pad_shifted_asm_tile(tile, self.tile_pad_factor)
+        propagated = torch.fft.ifft2(torch.fft.fft2(padded) * torch.fft.fft2(kernel))
+        return propagated[offset:offset + t, offset:offset + t]
+
+    def forward(self, field: torch.Tensor) -> torch.Tensor:
+        n, t = self.field_size, self.tile_size
+        if tuple(field.shape) != (n, n) or not torch.is_complex(field):
+            raise ValueError(f"field must be a complex {(n, n)} tensor")
+        rows = []
+        for output_top in range(0, n, t):
+            columns = []
+            for output_left in range(0, n, t):
+                accumulator = None
+                for input_top in range(0, n, t):
+                    for input_left in range(0, n, t):
+                        contribution = self.tile_to_tile(
+                            field[input_top:input_top + t, input_left:input_left + t],
+                            output_top - input_top,
+                            output_left - input_left,
+                        )
+                        accumulator = (contribution if accumulator is None
+                                       else accumulator + contribution)
+                columns.append(accumulator)
+            rows.append(torch.cat(columns, dim=1))
+        return torch.cat(rows, dim=0)

@@ -1,0 +1,655 @@
+
+--- PDF PAGE 1 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10089
+Shifted band-extended angular spectrum
+method for off-axis diffraction calculation
+WENHUI ZHANG,
+1 HAO ZHANG,
+1,* KYOJI MATSUSHIMA,
+2 AND
+GUOFAN JIN1
+1State Key Laboratory of Precision Measurement Technology and Instruments, Department of Precision
+Instrument, Tsinghua University, Beijing 100084, China
+2Department of Electrical and Electronic Engineering, Kansai University, 3-3-35 Yamate-cho, Suita,
+Osaka 564-8680, Japan
+*haozhang274@tsinghua.edu.cn
+Abstract: Theshiftedband-extendedangularspectrummethod(Shift-BEASM)isproposed
+tocalculatefree-spacediffractionbetweentwoparallelplaneswithanoff-axisoffset. Off-axis
+numerical propagation is useful for simulating non-paraxial and large-scale fields. The proposed
+Shift-BEASM allow us to calculate the off-axis diffraction in a wide propagation range by
+extending the effective bandwidth using the nonuniform fast Fourier transform. The calculation
+accuracy is higher than that of existing techniques, such as the shifted-Fresnel method and
+shifted band-limitedangular spectrummethod, notonly inthe nearfield butalso inthe farfield.
+Numerical examplesand accuracy as well astheoretical formulation are presented to confirm
+validity of theproposedmethod.
+© 2021 Optical Society of America under the terms of the OSA Open Access Publishing Agreement
+1. Introduction
+Diffractioncalculationmethods[1–7]areessentialtomodelthefree-spacewavepropagation,
+whichisvitaltoreconstructtheobjectimageindigitalholography[8,9]andtosynthesizethe
+holograms in computer holography [10,11]. There are several different categories of these
+calculation methods, such as diffraction between parallel planes [4,12–17] and between non-
+parallelplanes[18–20]. Inthefirstcategory,therearestilltwosub-categories: on-axisdiffraction
+[12–14]andoff-axisdiffraction[4,15–17]. Theso-calledoff-axisdiffractionreferstothesituation
+where the origin of the observation window at the output plane is shifted with that of the source
+window at the input plane. This is very useful for simulating non-paraxial fields, which travel in
+an off-axis direction, and large-scale fields, such as object fields of an extremely high definition
+computer-generatedhologram [21].
+Among all these diffraction calculation methods, angular spectrum method (ASM), as a
+rigorous diffraction theory in free space, plays an important role. Recently, for the on-axis
+diffraction,band-extendedangularspectrummethod(BEASM)wasproposedtoachieveaccurate
+calculationofthediffractionfieldinawidepropagationrange[13]. Ontheotherhand,forthe
+off-axisdiffraction, there is alack ofsuch amethod. Shifted-Fresnel method(Shift-FR) has the
+capabilityofoff-axisdiffractioncalculationandscalingthesamplingintervalthankstothescaled
+fastFouriertransform(FFT)[4]. However,aliasingerrorwouldoccurwithShift-FRinnear-field
+propagation[15]. Althoughaliasing-reducedShift-FR(AR-Shift-FR)wasproposed toalleviate
+thisproblem[15],thecalculationaccuracyisstilllimitedduetotheparaxialapproximationof
+Fresneldiffractionand thebandlimiting used to reducethe noise, as discussedin Section 4.
+The shifted band-limited angular spectrum method (Shift-BLASM) has been proposed to
+avoidtheproblemoftheoff-axisnear-fieldpropagation[16]. Itsuccessfullyachievedaccurate
+calculation of near-field diffraction. However, the Shift-BLASM suffers from low accuracy in far
+fieldbecausetheeffectivebandwidthandsamplingnumberinthespatialfrequencydomainshrink
+rapidly with theincreaseofthepropagation distance. Toovercome theproblem, inthiswork, a
+#419096 https://doi.org/10.1364/OE.419096
+Journal © 2021 Received 6 Jan 2021; revised 21 Feb 2021; accepted 5 Mar 2021; published 16 Mar 2021
+--- PDF PAGE 2 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10090
+shifted-BEASM is proposed based on the band extended technique [13]. In cases of off-axis
+propagation, asymmetry caused by the offset of the output sampling window produces severe
+sampling problems. We analyze the asymmetry in this study, which is most likely important
+in various situations of diffraction calculation. An off-axis parameter is added to the transfer
+functionofASM,andtheband-extendedmethodisalsoappliedtherein. Throughrearrangingthe
+samplingpointsinthespatialfrequencydomain,extensionoftheeffectivebandwidthisachieved;
+allthesamplingpointsareusedforthecalculation. Therefore,theshifted-BEASMissuitable
+for both near- and far-field off-axis diffraction calculations with a high accuracy. Theoretical
+analysisandnumerical examplesare presentedto verifythe validity.
+2. Shortage of sampling points in shift-BLASM
+AsshowninFig.1,thereisanoff-axisoffsetbetweenthe originsofthe sourcewindowand the
+observationwindow. They-axisisomittedforsimplificationofthefollowingdiscussion. The
+diffractionfield u′
+o(x)can be calculated from theinput field ui(x)as
+′
+u
+o(x)= ui(x)∗h(x)= IFT {FT {ui(x)}FT {h(x)}}, (1)
+wheresymbol∗denotesconvolutionandh(x)is thepropagationkernel. Thetransferfunctionof
+ASMisgivenby theFouriertransform of h(x)as follows:
+H(fx)= FT {h(x)}= exp(︃ikz√︂1−(λfx)2)︃, (2)
+where fx is a spatial frequency and z is propagation distance; k= 2π/λ is a wave number
+associatedwith wavelength λand (I)FT denotes the (inverse) Fourier transform. It is clear that
+thetransferfunctionH(fx)isinthescopeofcoherentoptics. NotethatEqs.(1)and(2)canbe
+used to calculate any diffraction fields analytically. However, in practice, fast algorithm such as
+FFT isused to implement the Fourier transform numerically. Ifthere is anoffset x0 as shown in
+Fig.1,zerosshouldbepaddedaroundthesourcewindowtoembracetheobservationwindow,
+whichwoulddrasticallyincreasethecomputationaleffort,particularlyincasesofalargex0 value.
+Fig. 1. Schematic diagram of off-axis diffraction
+InShift-BLSAM, the problemis solvedby shifting the origin of the output field to the center
+of the observation window, indicated by the yellow dot in Fig. 1, in order to offset the field shift:
+--- PDF PAGE 3 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10091
+x =
+ˆ
+x + x0. In thisway,usingEq.(1), the outputfieldcanberewritten as [16]
+uo(ˆ
+x)= u
+′
+o(ˆ
+x + x0)
+= IFT {FT {ui(x)}FT {h(ˆ
+x + x0)}}
+, (3)
+= IFT {U(fx)Hn(fx)}
+where U(fx)isthespatial spectrum of the input field and thetransfer function isgiven as
+Hn(fx)= exp [︃ik (︃λfxx0 + z√︂1−(λfx)2)︃]︃. (4)
+It is evident that the offset x0 is independent of the propagation distance z. However, if we
+directly use Eqs. (3) and (4) for the diffraction calculation, aliasing errors would occur due to the
+violationofthesamplingtheorem. Supposingtheinputfieldui(x)isuniformlysampledinside
+the source window and the sampling number and interval are N and ∆x, respectively, the size of
+the sampling window is properly N∆x. According to the sampling theorem, to sample Hn(fx)
+correctly,thefollowingmust besatisfied,
+|︁ |︁ |︁ |︁
+1
+2π
+∂fx
+|︁ |︁ |︁ |︁
+≤
+2∆f , (5)
+where φ(fx)= k (︃λfxx0 + z√︂1−(λfx)2)︃is the phase of Hn(fx). Here, note that ∆f= 1/(2N∆x)in
+theFFT-basedmethods. Thereasonforthefactor2intheexpressionof∆f isthatN zerosshould
+be padded around the sourcewindow toavoid circular convolution errors[12]. From inequality
+(5), we can getthefollowing three cases[16]:
+⎧ ⎪ ⎪ ⎪ ⎪ ⎪ ⎪ ⎪⎨ ⎪ ⎪ ⎪ ⎩
+f (−)
+limit ≤fx ≤f (+)
+limit if x0 ≥N∆x
+−f (−)
+limit ≤fx ≤f (+)
+limit if |x0|≤N∆x
+−f (−)
+limit ≤fx ≤−f (+)
+limit if x0 ≤−N∆x
+, (6)
+∂φ(fx)
+1
+where
+f (±)
+limit =
+1
+. (7)
+λ√︂[z/(x0 ±N∆x)]2 + 1
+It should be noted that, if f (+)
+limit>1/2∆x or f (−)
+limit<−1/2∆x, they should be replaced by
+f (±)
+limit = ±1/2∆x becausefxϵ[−1/2∆x,1/2∆x)accordingto the sampling parameters.
+It is clear that effective bandwidth Blimit would shrink with increasing z and decreasing
+(x0 ±N∆x)values. Becausethesamplinginterval∆f isfixed,theeffectivesamplingnumberof
+Hn(fx), which is Nlimit = Blimit/∆f , also decrease in this case. Here, the effective bandwidth is
+representedasBlimit = ful−fll,whereful andfll areupperandlowerlimitsofthespatialfrequency,
+respectively, given by relations (6). As a result, increase of the propagation distance always
+reduces the calculation accuracy in the Shift-BLASM. To show the reduction of Blimit and Nlimit
+intuitively, actual values for specific parameters are shown in Fig. 2. The parameters used to
+draw the curves arelisted in Table1.
+AsshowninFig.2,theeffectivebandwidthandsamplingnumbershrinkrapidlywithincreasing
+the propagation distance. The components outside the effective band are forced to be zero, as in
+(a);thecorrespondingsampling pointsat those positions are wastedin practice.
+--- PDF PAGE 4 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10092
+Fig. 2. (a) Schematic diagram of shrink of the effective bandwidth with increasing the
+propagation distance in Shift-BLASM. Actual change of (b) Blimit and (c) Nlimit is depicted
+asfunctions of the propagation distance with parameters in Table 1.
+Table 1. Parameters used for examples in Fig. 1.
+Parameters Value
+Sampling number 2N= 2048
+Sampling interval ∆x = 1µm
+Off-axis offset x0 = 0.5 mm
+Wavelength λ=500 nm
+3. Shifted band-extended angular spectrum method (Shift-BEASM)
+Tomakealloftheinputsamplingpointscontributetotheoutputfield,weuniformlyrearrange
+thesamplingpointswithinanextendedband,asshowninFig.3(a). Inthisway,thesampling
+intervalofHn(fx)isalwaysreducedbecausethewholebandwidthisnomorethan1/∆x andall
+of the2N samplingpointsare used for the calculation.
+ToformulatetheShift-BEASM,weintroduceareductionparameterR,whereR >1,tothe
+samplingintervalof Hn(fx)asfollows:
+1
+∆fnew =
+2RN∆x
+. (8)
+--- PDF PAGE 5 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10093
+Fig. 3. (a)Schematicdiagramoftheeffectivebandwidthshrinkingwiththepropagation
+distanceintheShift-BEASM.(b)TheeffectivebandwidthBextend and(c)Nextend,calculated
+fromthe parametersin Table 1.
+Byreplacing ∆f with∆fnew in(5), relations (6) are rewritten as:
+⎧ ⎪ ⎪ ⎪ ⎪ ⎪⎨ ⎪ ⎪ ⎪ ⎪ ⎪ ⎩
+f (−)
+extend ≤fx ≤f (+)
+extend if x0 ≥RN∆x
+−f (−)
+extend ≤fx ≤f (+)
+extend if |x0|≤RN∆x
+−f (−)
+extend ≤fx ≤−f (+)
+extend if x0 ≤−RN∆x
+, (9)
+where
+f (±)
+extend =
+1
+. (10)
+λ√︂[z/(x0 ±RN∆x)]2 + 1
+Itis importantto chooseanappropriatevalue ofthereductionparameterR inorder touse as
+much effective bandwidth of the input field as possible in the proposed Shift-BEASM. However,
+itisnoteasytodeterminethereductionparameterbecausetheeffectivebandwidthofthetransfer
+function also depends on the reduction parameter. When the sampling interval is reduced to
+∆fnew, the transferfunction Hn(fx)is simply calculatedwithin a bandwidth:
+Bnew = 2N∆fnew =
+1
+R∆x
+, (11)
+where2N isagainthenumberofsamplingpoints. Ontheotherhand,theeffectivebandwidth,
+where any aliasing error is not caused, is given by Bextend = fue−fle, where fue and fle are the
+--- PDF PAGE 6 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10094
+extended upper and lower limit shown in relations (9). The optimum value of the reduction
+parameter is definitely obtained from the equality: Bnew = Bextend. For example, when taking the
+case where |x0|≤RN∆x in(9), theoptimum value is given by
+1
+= fue−fle = f (+)
+extend + f (−)
+extend. (12)
+1
+1
+1
+1
+λ
+R∆x
+SubstitutingEq.(10) inEq. (12), wehave
+⎡ ⎢ ⎢ ⎢ ⎢ ⎢ ⎣
+√︂[z/(x0 + RN∆x)]2 + 1
++
+√︂[z/(x0−RN∆x)]2 + 1
+⎤ ⎥ ⎥ ⎥ ⎥ ⎥ ⎦
+=
+. (13)
+R∆x
+BecauseitisdifficulttosolveEq.(13)forR directly,letusassumethatthepropagationdistance
+is much larger than the maximum of |x0 + RN∆x |and |x0−RN∆x |. In this case, Eq. (13) is
+simplifieddown to
+1
+λ [︃x0 + RN∆x
+z
+because |x0|≤RN∆x. Finally,weget
++
+−x0 + RN∆x
+z ]︃=
+1
+R∆x
+, (14)
+R= √︄λz
+2N∆2
+x
+. (15)
+Because R>1, the propagation distance z should be larger than 2N∆2
+x /λ. Regarding other two
+cases in Eq.(9), we also get the same R valueasanoptimumreduction parameter.
+Here note that the assumption of the long propagation distance is reasonable in the Shift-
+BEASM. The Shift-BLASM suffers from narrow bandwidth and shortage of the sampling points
+ofthetransferfunctioninfarfields. ThisistheproblemthatwewanttosolveintheShift-BEASM.
+When R=1, Eq. (15) gives z = 2N∆2
+x /λ. Thus, when z<2N∆2
+x /λ, Shift-BEASM degenerates into
+theShift-BLASM in practice. Itshould be noted that,if f (+)
+extend>1/2∆x or f (−)
+extend<−1/2∆x,they
+shouldbealsoreplacedbyf (±)
+extend = ±1/2∆x. Inthiscase,∆fnew shouldberenewedagainbecause
+the wholebandwidth Bextend changes. Note that 2N points areused for the analysisin this paper
+because we intend to make full use of the input sampling resources. More sampling points may
+giveeven better results properly.
+The effective bandwidth Bextend in this technique is shown in Fig. 3(b). The parameters are
+thesameasthoseinFig.2. WhencomparingwithFig.2(b),theeffectivebandwidthincreases
+over an order of magnitude. In addition, let us emphasize that the effective sampling number
+Nextend = Bextend/∆fnew isaconstantof2N,i.e.,2048forthewholepropagationdistanceinthis
+example, as shown in Fig. 3(c). This is almost 100 times larger than that of the Shift-BLAMS in
+thefar-fieldregionindicatedbyarectangleinFig.2(c). Conclusively,theproposedShift-BEASM
+has a much wider bandwidth and more sampling points than the Shift-BLASM; these properties
+mostlikely benefit thediffraction calculation.
+The proceduresoftheShift-BEASM issummarizedas follows:
+1. Calculate R value using Eq. (15) with the givenparameters.
+2. Calculate the extended upper and lower limit fue and fle using Eqs. (9) and (10). If
+fue>1/2∆x and/orfle<−1/2∆x,theymust befue = 1/2∆x and/orfle =−1/2∆x.
+3. Determinethe samplinginterval of the transfer functionby ∆fnew = (fue−fle)/2N.
+--- PDF PAGE 7 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10095
+4. Determinethe samplingpositions ofthe transfer functionby
+fx,m = fle + m∆fnew, (m = 0,...,2N−1) (16)
+and calculatethe values of Hn(fx,m)at these positions using Eq. (4).
+5. Fourier-transform the zero-padded input field ui(x)to obtain the sampled spatial spectrum
+U(fx,m)whosesamplingpositions are giveninEq. (16).
+6. InverselyFourier-transformHn(fx,m)U(fx,m)togetthediffractionfieldinsidetheobservation
+window.
+The above steps 5 and 6 cannot be realized by conventional FFT-based methods. This is
+because the input field ui(x)is sampled with the interval of ∆x, while the spectrum U(fx)must be
+sampled with the interval of ∆fnew. In addition, the sampling positions of U(fx)are no longer
+symmetrical with respect to the coordinate origin. Because the ordinary FFT cannot achieve
+such a transform, a shifted and scaled FFT is needed for the Fourier transform in this technique.
+TherearetwofastmethodsthatcanbeusedfortherequiredFouriertransform: chirp-ztransform
+[22]andnonuniformFFT(NUFFT) [23].
+Chirp-z transform uses convolution to realize the shifted and scaled FFT and thus requires
+three ordinaryFFTs. Alternatively,NUFFT isrealizedbythecombinationofinterpolationand
+FFT,andhasflexibilitytogivearbitrarysamplingpositions. Supposethenumberofsampling
+points is M, the computational complexity of NUFFT is O(MlogM) and therefore is comparable
+with ordinary FFT. When taking the computational efficiency into account, NUFFT is suited for
+performing the Fouriertransformsinsteps5and 6. Please notethatwithNUFFT zeropadding
+totheinputfieldinstep5isnotnecessary,alternatively,wecandirectlytransformtheN-point
+sampled inputfieldto the2N-point sampled Fourier spectrumbyadaptive-sampling ASM [24].
+4. Numerical verification of the shift-BEASM
+The setup for the numerical experiment is shown in Fig. 4(a). Off-axis diffractions by a
+one-dimensional (1-D) rectangular aperture and two-dimensional (2-D) circular aperture are
+demonstratedfornumericalverification. Theapertureisilluminatedbyanobliqueplanewave
+(λ= 500 nm) at the incident angle of θ= 5◦. The off-axis offset x0 is set as z·tanθ along the
+incidentdirection.
+Fig. 4. (a)Setupforthenumericalverification of theproposedShift-BEASM:Amplitude
+and phase ofthe inputfieldsin (b) 1-Dand(c) 2-D diffraction.
+--- PDF PAGE 8 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10096
+4.1. One-dimensional diffraction calculation
+Thecomplexamplitudeoftheinputfield,sampledwithN= 1024and∆x = 1 µm,isshownin
+Fig.4(b). Thewidthofthe aperture is0.768 mm (=3N∆x/4).
+In this demonstration, we use the type 3 of Greengard and Lee’s NUFFT to realize the
+proposed Shift-BEASM [23,25]. Many methods of NUFFT have been proposed to perform
+flexible sampling in both space and spatial frequency domains; some of them have been used for
+diffraction calculation to realize different functions [13,26]. The NUFFT used here is defined as
+U(fx)= NUFFT3{ui(x)}= ∑︂pui(xp)exp(−ixpfx), (17)
+where the sampling position of the input field must be given within interval [−π, π). Therefore,
+we first scale the range of the input field into [−π, π)and then apply NUFFT to get the spectrum
+U(fx). Note that U(fx)is sampled at those positions given by Eq. (16). See [25] for more details
+of NUFFT. We apply inverse NUFFT to U(fx)Hn(fx)in order to obtain the diffraction field inside
+theobservation window:
+uo(x)= NUFFT−1
+3 {U(fx)Hn(fx)}= ∑︂q
+U(fxq)Hn(fxq)exp(ixfxq). (18)
+BesidestheproposedShift-BEASM,thediffractionfieldwasalsocalculatedwithtwoother
+methods: Shift-BLASM[16]andAR-Shift-FR[15]forcomparison. Figure5showsamplitude
+of diffraction fields calculated by these three methods with three propagation distances: z= 2
+mm, 100 mm and 1000 mm. To evaluate accuracy of these methods, diffraction fields calculated
+bytheRayleigh-Sommerfeld (R-S) integral are also shown as the groundtruth [27].
+Fig. 5. Amplitude of diffraction fields calculated by the AR-Shift-FR, Shift-BLASM,
+Shift-BEASM(this work) and R-S integral.
+We find out the following from Fig. 5: (1) the AR-Shift-FR does not work well in the case of
+large offsets because the paraxial condition is violated in this case, (2) the Shift-BLASM fails in
+far-fielddiffractioncalculation, and (3) the proposedShift-BEASMgives verysimilarresultsto
+those bytheR-S integralin thefar-field diffraction aswell asthenear-field diffraction.
+--- PDF PAGE 9 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10097
+α=
+Toquantitatively evaluatethe calculation accuracy,the followingSNR metric is used [18]:
+SNR = ∫Sobs |u(x)|2dx
+∫Sobs |u(x)−αuref(x)|2dx , (19)
+where αisa complexconstantthat maximizesthe SNR and given by
+∫Sobs u(x)u∗
+ref(x)dx
+∫Sobs |uref(x)|2dx . (20)
+Here,superscript*denotescomplexconjugationandsobs isanintegralregionthatagreeswith
+the observation window. The SNR evaluates similarity of complex amplitude distribution of
+wavefieldu(x)toreferencefield uref(x)calculatedbytheR-Sintegral. Thus,thehighertheSNR,
+thebetterthe accuracy.
+Figure 6(a) shows the curves of SNR as a function of the propagation distance in the range of
+2 mm to 1000 mm. The parameters are the same as those in Fig. 4. The proposed Shift-BEASM
+obviously gives better results than the Shift-BLASM at a distance approximately more than
+100mm. Shift-BLASMworkswellonlyatalimitedsmalldistance. FortheAR-Shift-FR,the
+SNR is always lower than that of the other two techniques and decreases with increasing the
+propagation distance. Thisismost likely because theoff-axisoffset increases asthediffraction
+distance increases; the paraxial approximation may be unsuitable more and more with increasing
+thedistance.
+ToverifythereasonoflowaccuracyoftheAR-Shift-FR,SNRcurvesatasmallincidentangle
+ofθ= 1◦arecalculatedasshowninFig.6(b). ThecurvesoftheShift-BEASMandShift-BLASM
+are almost unchanged, while accuracy of the AR-Shift-FR is improved considerably. On the
+contrary,whenincreasingtheincidentangle,asshowninFig.6(c)where θ= 10◦,SNRofthe
+AR-Shift-FR reduces drastically. In addition, the SNR monotonically decreases with increasing
+thepropagationdistanceinthiscase. Becausetheoffsetisgivenbyx0 = z·tanθ,thefactsuggests
+thatalargeoffsetviolatestheassumptionoftheFresnelapproximation,i.e.,theparaxialityinthe
+AR-Shift-FR.
+The results of Fig. 6 show that the accuracy of the proposed Shift-BEASM is, unlike the
+AR-Shift-FR,independentoftheoffsetandilluminationangle. Thetechniquealwaysgivesthe
+highestaccuracyofthethreetechniques. Asaresult,weconcludethattheproposedShift-BEASM
+isonlyonetechniquetomakeitpossibletocalculateshifteddiffractionfieldsinawiderange
+fromtheneartofarfield. Theoffsetdoesnotaffectthecalculationefficiencybecauseitisjust
+a parameter of the transfer function. Since the numbers of sampling points of AR-Shift-FR,
+Shift-BLASM and Shift-BEASM are the same, the computational complexity is almost the
+same. Therefore, the calculation time of all examples are comparable and are all at the order of
+milliseconds(6ms, 9ms,13ms) with alaptop (CPU 2.9GHz,RAM 8G).
+4.2. Two-dimensional diffraction calculation
+The 2-D Shift-BEASM is a little more complicated, but can be easily formulized by a similar
+procedureinSection3. Whenthepropagationdistanceisrelativelylarge,x andy coordinates
+can be treatedindependently [16]. Inthe 2-Dcase, the Shift-BEASMisformulatedas follows.
+Forthe2-Dcase,the transferfunction in Eq.(4) is written as
+Hn(fx,fy)= exp [︃ik (︃λfxx0 + λfyy0 + z√︂1−(λfx)2 −(λfy)2)︃]︃, (21)
+wherey0 andfy areanoffsetandspatialfrequencyinthey direction,respectively. Whenapplying
+the sampling theorem to 2-D phase φ(fx,fy)= k (︃λfxx0 + λfyy0 + z√︂1−(λfx)2 −(λfy)2)︃, the
+--- PDF PAGE 10 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10098
+Fig. 6. SNRs varying with the propagation distance at (a) θ= 5◦, (b) θ= 1◦, and (c)
+θ= 10◦
+.
+--- PDF PAGE 11 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10099
+followingsmust be satisfied simultaneously,
+|︁ |︁ |︁ |︁
+1
+∂φ(fx,fy)
+2π
+|︁ |︁ |︁ |︁
+≤
+1
+∂fx
+2∆fx
+,
+|︁ |︁ |︁ |︁
+1
+∂φ(fx,fy)
+2π
+|︁ |︁ |︁ |︁
+≤
+∂fy
+1
+2∆fy
+, (22)
+where
+1
+1
+∆fx =
+, ∆fy =
+, (23)
+2RxN∆x
+2RyN∆y
+andRx,Ry,∆x and∆y arereductionparametersandsamplingintervalsforx andy dimensions,
+respectively. Relations (22)limit the range of Hn(fx,fy)to:
+⎧ ⎪ ⎪ ⎪ ⎪ ⎪ ⎪ ⎪⎨ ⎪ ⎪ f (−)
+⎪ ⎩
+x_extend ≤fx ≤f (+)
+x_extend if x0 ≥RxN∆x
+−f (−)
+x_extend ≤fx ≤f (+)
+x_extend if |x0|≤RxN∆x
+and
+−f (−)
+x_extend ≤fx ≤−f (+)
+x_extend if x0 ≤−RxN∆x
+⎧ ⎪ ⎪ ⎪ ⎪ ⎪ ⎪ ⎪⎨ ⎪ ⎪ f (−)
+⎪ ⎩
+y_extend ≤fy ≤f (+)
+y_extend if y0 ≥RyN∆y
+−f (−)
+y_extend ≤fy ≤f (+)
+y_extend if |y0|≤RyN∆y
+−f (−)
+y_extend ≤fy ≤−f (+)
+y_extend if y0 ≤−RyN∆y
+(24)
+where
+f (±)
+x_extend =
+1
+λ√︄1−(λfy)2
+, f (±)
+[z/(x0 ±RxN∆x)]2 + 1
+y_extend =
+1
+λ√︄1−(λfx)2
+[z/(y0 ±RyN∆y)]2 + 1
+. (25)
+Here, note that f (±)
+x_extend is a function of fy, and f (±)
+y_extend is a function of fx. Therefore, it is very
+difficulttodeterminethesamplingrangeand interval inthe (fx,fy)domain.
+As mentioned in section 3, to determine the sampling parameters, it is important to determine
+the values of Rx and Ry. However, as shown in Eq. (24), there are three cases for each dimension.
+Thus,therearetotallyninecasesforacombinationof(x0,y0)asshowninFig.7. Althoughsome
+cases,e.g. case(i)and(ix),haveasymmetry,wehavetotreatatleastfivecasestoprovidethe
+general solution. Instead of this complicated work, let us introduce one more simple assumption
+tosolvetheproblemwithout dividing the case.
+Fig. 7. Cases of the combination of (x0, y0); and the symmetry: (i) and (ix), (ii) and (viii),
+(iii) and(vii), (iv) and (vi) havea symmetry, respectively.
+--- PDF PAGE 12 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10100
+Here, we analyze the problem in case (ix) for example. In this case, the bandwidths are
+representedasfollows:
+1
+. (26)
+1
+λ (︄√︃1−(λfy)2
+[z/(x0+RxN∆x)]2+1−√︃1−(λfy)2
+[z/(x0−RxN∆x)]2+1)︄=
+1
+λ (︃√︃1−(λfx)2
+[z/(y0−RyN∆y)]2+1−√︃1−(λfx)2
+[z/(y0+RyN∆y)]2+1)︃=
+Rx∆x
+1
+Ry∆y
+To solve Eq. (26) for Rx and Ry, we again use the long propagation-distance condition used in
+the derivationofthe 1-Dsolutioninsection3. In addition,letusintroduceanotherassumption
+that is practical in many applications; we assume that ∆x = ∆y = ∆ ≥2λ. Because spatial
+frequencies fx and fy are given within intervals [−
+1
+1
+2∆x
+,
+2∆x
+] and [−
+1
+1
+2∆y
+,
+2∆y ], respectively, in this
+case, we can approximate the numerators in Eq. (26) as √︂1−(λfx)2 ≈1 and √︂1−(λfy)2 ≈1.
+Therefore,Eq. (26)is simplifiedto
+1
+λ (︂x0+RxN∆
+z−
+1
+λ (︂−y0+RyN∆
+z−
+Asaresult,wecangeta simplesolution:
+Rx = Ry = √︃λz
+2N∆2. (28)
+Thisagreeswiththereductionparameterinthe1-Dcase. Thesameresultisalsoderivedinall
+other cases under the second assumption. Using thevalues of Rx and Ry, thesampling intervals
+arecalculatedfromEq.(23)andtherangesarecalculatedfromEqs.(24)and(25)byusingthe
+same approximation; √︂1−(λfi)2 ≈1 (i denotes x or y). The following calculation process is
+similar to thatin the1-D case demonstratedin section 3.
+We demonstrate 2-D diffraction by the Shift-BEASM using a circular aperture. Geometry and
+setup for the 2-D case are shown in Fig. 4(a) and (c). Here note that x0= z tan θand y0 = 0. The
+x0−RxN∆
+z )︂=
+−y0−RyN∆
+z )︂=
+1
+Rx∆
+. (27)
+1
+Ry∆
+Fig. 8. Diffraction fields calculated for the circular aperture using the proposed Shift-
+BEASM.
+--- PDF PAGE 13 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10101
+sampling number inside the source window is Nx ×Ny=1024 ×1024, and the sampling intervals
+are ∆x = ∆y= 1 µm. Therefore, the size of the source window is Sx ×Sy=1.024 mm ×1.024 mm.
+The diffraction fields calculated at three propagation distances using the proposed Shift-BEASM
+are shown inFig.8.
+5. Discussions and conclusions
+WesuccessfullyconfirmedthattheproposedShift-BEASMmakesitpossibletocalculateoff-axis
+diffraction with a high accuracy in both near and far fields. However, there is one important
+questionworthwhiletobediscussed. Thebandwidthrequiredtocalculateexactshifteddiffraction
+isanalyzedonthebasisofgeometry[16]. IntheShift-BLASM,thelimitedbandwidthexactly
+agreeswiththerequiredbandwidth. WhydoestheShift-BEASMimprovetheaccuracy? Thiscan
+be explained as follow. When the propagation distance is relatively large, the required bandwidth
+is much narrow, and thus, sampling points within the bandwidth become very few under the
+conditionofafixedsamplinginterval. Insuchcases,sharptruncationofthespatialspectrum
+andthesmallsamplingnumberwouldbeharmfulforthecalculationaccuracy[2]. Therefore,
+we avoid these two problems by band extension and improve the accuracy, as verified by the
+numerical demonstrations.
+In addition to high accuracy over a wide range of the propagation distance, the proposed
+Shift-BEASM has a considerable advantage that the observation window can be flexibly scaled.
+ThispropertyisderivedfromtheusedNUFFT,asdemonstratedin[24]. Scalingoftheobservation
+windowisprovidedbythe AR-Shift-Fresnel but not achieved by theShift-BLASM.
+Furthermore,theproposedShift-BEASMfocusesontheoff-axisdiffractioncalculationina
+wide propagation range. Previously, several methods were developed for different diffraction
+calculation tasks,such as Rayleigh-Sommerfeld convolution (RSC) [7]and BEASM[13], those
+methodsfocusontheon-axiscase. Sinceoff-axisdiffractionismoregeneralizedandcomplex,the
+proposedShift-BEASMgoesonestepfurtherinthenumericaldiffractioncalculation. Readers
+maywonderthatwhyoff-axiscaseiscomplexthanon-axiscase. Atfirstglance,onlyalinear
+phasefactor[Eq.(4)]isaddedintheoff-axiscasewhichjustshiftsthediffractionpatternand
+the shift value can be determined by the linear phase. It seems like that we can calculate the
+correspondingon-axispatternandthenapplyashiftfortheoff-axispattern. Itistruethatthereis
+ashift. However,besidestheshift,thereisa“stretcheffect”ofthediffractionpatternalongthe
+shifteddirection[17]. Thestretcheffectisobviouswithlargelinearphaseanditexistsaslongas
+the linear phaseis not zero. Unfortunately, we cannot quantitatively knowhow much the stretch
+is. Therefore,wecannot obtain theaccurateoff-axis diffraction pattern from the corresponding
+on-axis calculation result. To show this effect, a numerical demonstration is carried out. A
+1-D rectangular aperture is used as the input object and the propagation distance z is set to be
+200mmandtheilluminationwavelengthis500nm. First,wecalculatetheon-axisdiffraction
+pattern by theproposedShift-BEASMwith offsetx0 = 0 and θ= 0◦;andthe resultisshown in
+Fig. 9(a). Then, we calculate the off-axis diffraction pattern by RSI with offset x0 = z·tanθand
+θ= 10◦; andtheresultisshowninFig.9(b). Thereisobviousdifferencebetweentheon-axis
+pattern and the off-axis pattern. The SNR(28.1dB) isvery lowwhich meansthe accuracyis low.
+Please note we only evaluate the amplitude field to calculate the SNR. On the other hand, we
+calculatetheoff-axisdiffractionpatternbytheproposedShift-BEASMandtheresultisshownin
+Fig. 9(c). The SNR (47.7dB) is much higher which means the accuracy is high. Because we do
+not know how to stretch the on-axis pattern for the off-axis pattern, even for the simple apertures,
+theoff-axisdiffractioncalculationisnecessarywhichcandirectlycalculatetheoff-axispattern.
+Forgeneralinputobjects,itisimpossibletoestablishthestretchingmappingbetweentheon-axis
+pattern and the off-axis pattern; and the direct off-axis diffraction calculation would be the only
+and optimal option. Furthermore, the proposed Shift-BEASM for off-axis diffraction calculation
+is more likely a framework. Although in the demonstration we use an oblique plane wave as the
+--- PDF PAGE 14 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10102
+illumination and the off-axis offset x0 is set as z·tanθ, it is just because this demonstration case
+isintuitiveandeasytounderstandandfollow. Actually,theilluminationcanbeinanyformas
+long as it can be sampled correctly, such as spherical wave. In such cases, the off-axis diffraction
+patterncanonlybeobtained by the off-axisdiffraction calculation.
+Fig. 9. Amplitude field given by (a) on-axis Shift-BEASM calculation, (b) off-axis RSI
+calculationand (c)off-axis Shift-BEASM calculation.
+In conclusion, the shifted band-extended angular spectrum method was proposed for accurate
+off-axisdiffraction calculationin alargepropagation distancerange. Extension ofthe effective
+bandwidthofthetransferfunctionandfullutilizationofthesamplingpoints arecontributedto
+the high accuracy over the wide range. This method would be useful for applications that require
+accurate modeling of off-axis wave propagation, such as large-scaled computer holography,
+digital holography,and design of diffractive opticalelements.
+Funding. National Natural Science Foundation of China (62035003, 61875105); National Key Research and
+Development Program of China (2017YFF0106400).
+Disclosures. The authors declare no conflicts of interest.
+References
+1. W. Zhang, H. Zhang, C. J. R. Sheppard, and G. Jin, “Analysis of numerical diffraction calculation methods: from the
+perspective of phase space optics and the sampling theorem,” J. Opt. Soc. Am. A 37(11), 1748–1766(2020).
+2. W. Zhang, H. Zhang, and G. Jin, “Frequency sampling strategy for numerical diffraction calculations,” Opt. Express
+28(26), 39916–39932 (2020).
+3. D. G. Voelz and M. C. Roggemann, “Digital simulation of scalar optical diffraction: revisiting chirp function
+sampling criteria and consequences,” Appl. Opt. 48(32), 6132–6142(2009).
+4. R. P. Muffoletto, J. M. Tyler, and J. E. Tohline, “Shifted Fresnel diffraction for computational holography,” Opt.
+Express 15(9), 5631–5640 (2007).
+5. 6. D. P. Kelly, “Numerical calculation of the Fresnel transform,” J. Opt. Soc. Am. A 31(4), 755–764 (2014).
+Z. Wang, S. Zhang, O. Baladron-Zorita, C. Hellmann, and F. Wyrowski, “Application of the semi-analytical Fourier
+transform to electromagnetic modeling,” Opt. Express 27(11),15335–15350 (2019).
+7. F.ShenandA.Wang,“Fast-Fourier-transformbasednumericalintegrationmethodfortheRayleigh-Sommerfeld
+diffraction formula,” Appl. Opt. 45(6), 1102–1110 (2006).
+8. W. Zhang, L. Cao, D. J. Brady, H. Zhang, J. Cang, H. Zhang, and G. Jin, “Twin-Image-Free Holography: A
+Compressive Sensing Approach,” Phys. Rev. Lett. 121(9), 093902 (2018).
+9. W. Zhang, L. Cao, G. Jin, and D. Brady, “Full field-of-view digital lens-free holography for weak-scattering objects
+based on grating modulation,” Appl. Opt. 57(1), A164–A171 (2018).
+10. H.Zhang,L.Cao,andG.Jin,“Three-dimensionalcomputer-generatedhologramwithFourierdomainsegmentation,”
+Opt. Express27(8), 11689–11697 (2019).
+11. H. Zhang, Y. Zhao, L. Cao, and G. Jin, “Layered holographic stereogram based on inverse Fresnel diffraction,” Appl.
+Opt.55(3), A154–A159 (2016).
+12. K.MatsushimaandT.Shimobaba,“Band-LimitedAngularSpectrumMethodforNumericalSimulationofFree-Space
+Propagation in Far and Near Fields,” Opt. Express 17(22), 19662–19673 (2009).
+13. W.Zhang,H.Zhang,andG.Jin,“Band-extendedangularspectrummethodforaccuratediffractioncalculationina
+wide propagation range,” Opt. Lett. 45(6), 1543–1546 (2020).
+14. F. Zhang,I. Yamaguchi,and L.P.Yaroslavsky, “Algorithmforreconstructionofdigitalholograms withadjustable
+magnification,” Opt. Lett. 29(14), 1668–1670(2004).
+15. T.Shimobaba,T.Kakue,N.Okada,M.Oikawa,Y.Yamaguchi,andT.Ito,“Aliasing-reducedFresneldiffractionwith
+scale and shift operations,” J. Opt. 15(7), 075405 (2013).
+16. K. Matsushima, “Shifted angular spectrum method for off-axis numerical propagation,” Opt. Express 18(17),
+18453–18463 (2010).
+--- PDF PAGE 15 ---
+Research Article Vol. 29, No. 7 / 29 March 2021 / Optics Express 10103
+17. C. S.Guo,Y.Y.Xie, andB.Sha,“Diffraction algorithmsuitableforbothnearand farfieldwithshifteddestination
+window and oblique illumination,” Opt. Lett. 39(8), 2338–2341 (2014).
+18. K. Matsushima, H.Schimmel, andF.Wyrowski, “Fast calculationmethodfor opticaldiffraction ontilted planesby
+use of theangular spectrum of planewaves,” J. Opt. Soc. Am. A 20(9), 1755–1762 (2003).
+19. K. Matsushima, “Formulation of the rotational transformation of wave fields and their application to digital
+holography,” Appl. Opt. 47(19), D110–D116 (2008).
+20. N. Delen and B. Hooker, “Free-space beam propagation between arbitrarily oriented planes based on full diffraction
+theory: a fast Fourier transform approach,” J. Opt. Soc. Am. A 15(4), 857–867 (1998).
+21. K. Matsushima and S. Nakahara, “Extremely high-definition full-parallax computer-generated hologram created by
+the polygon-based method,” Appl. Opt. 48(34), H54–H63 (2009).
+22. L.R.Rabiner,R.W.Schafer,andC.M.Rader,“TheChirpz-TransformAlgorithmandItsApplication,”BellSyst.
+Tech. J. 48(5), 1249–1292 (1969).
+23. Q.Liuand N. Nguyen,“Anaccuratealgorithm fornonuniformfast Fouriertransforms(NUFFT’s),”IEEEMicrow.
+Guid. Wave Lett. 8(1), 18–20 (1998).
+24. W.Zhang,H.Zhang,andG.Jin,“Adaptive-samplingangularspectrummethodwithfullutilizationofspace-bandwidth
+product,” Opt. Lett. 45(16), 4416–4419 (2020).
+25. J.-Y. Lee and L. Greengard, “The type 3 nonuniform FFT and its applications,” J. Comput. Phys. 206(1), 1–5 (2005).
+26. T. Shimobaba, K. Matsushima, T. Kakue, N. Masuda, and T. Ito, “Scaled angular spectrum method,” Opt. Lett.
+37(19), 4128–4130 (2012).
+27. J. W. Goodman, Introduction to Fourier optics (W. H. Freeman, Macmillan Learning, 2017).

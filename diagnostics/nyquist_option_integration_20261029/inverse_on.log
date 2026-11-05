@@ -1,0 +1,5 @@
+step    0, loss=0.75215743, amplitude=0.95122943, time=0.036s, peak_additional_rss=4505600
+step    1, loss=0.53368805, amplitude=0.90584085, time=0.017s, peak_additional_rss=0
+Final amplitude: 0.90584085
+Final loss: 0.37949937
+Saved to: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/nyquist_option_integration_20261029/cli_inverse_on

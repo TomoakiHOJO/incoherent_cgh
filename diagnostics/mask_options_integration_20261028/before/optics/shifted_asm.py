@@ -1,0 +1,356 @@
+"""Shifted band-limited angular spectrum propagation between parallel offset windows.
+
+Coordinates: array axis 0 = x, axis 1 = y; shifts are output centre minus
+input centre in metres. Input tile is zero-padded to an FFT work grid; the
+central tile of its inverse FFT is the requested output window.
+
+The band limit follows Matsushima (2010), the sampled transfer-phase slope
+criterion in both frequency axes. Note that this restriction deliberately
+loses spectral information in strongly off-axis or long-distance cases.
+"""
+from __future__ import annotations
+
+import math
+import torch
+import torch.nn as nn
+
+
+def shifted_asm_frequency_grid(
+    fft_size: int,
+    pitch: float,
+    *,
+    device: torch.device | str | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the unshifted 2D frequency grid used by shifted ASM.
+
+    Both arrays use float64 so that the large propagation phase remains
+    accurate.  Array axis 0 is ``fx`` and axis 1 is ``fy``.
+    """
+    if not isinstance(fft_size, int) or fft_size < 1:
+        raise ValueError("fft_size must be an integer >= 1")
+    if pitch <= 0:
+        raise ValueError("pitch must be positive")
+
+    frequency = torch.fft.fftfreq(
+        fft_size,
+        d=pitch,
+        device=device,
+        dtype=torch.float64,
+    )
+    return torch.meshgrid(frequency, frequency, indexing="ij")
+
+
+def shifted_asm_bandlimit_mask(
+    FX: torch.Tensor,
+    FY: torch.Tensor,
+    *,
+    wavelength: float,
+    z: float,
+    pitch: float,
+    shift_x: float,
+    shift_y: float,
+) -> torch.Tensor:
+    """Return phase-gradient band-limit amplitude weights.
+
+    ``FX`` and ``FY`` must be the unshifted grids returned by
+    :func:`shifted_asm_frequency_grid`.  Each axis has weight 1 inside the
+    Matsushima phase-slope limit, 1/2 exactly on either boundary, and 0
+    outside.  Their product, including the propagating-wave condition, is
+    applied to the complex transfer function, not to intensity.  Thus the
+    returned float32 mask contains 0, 1/4, 1/2, or 1.
+
+    The half weights are a discrete endpoint convention: including both
+    endpoints at full weight overcounts boundary samples when tiled outputs
+    are coherently assembled.  No tolerance or passband widening is used.
+    """
+    if FX.ndim != 2 or FX.shape != FY.shape or FX.shape[0] != FX.shape[1]:
+        raise ValueError("FX and FY must be square 2D tensors of equal shape")
+    if wavelength <= 0 or pitch <= 0 or z <= 0:
+        raise ValueError("wavelength, pitch, z must be positive")
+
+    radicand = wavelength**(-2) - FX.square() - FY.square()
+    propagating = radicand > 0
+    fz = torch.sqrt(torch.clamp(radicand, min=0))
+    safe_fz = torch.where(propagating, fz, torch.ones_like(fz))
+
+    gradient_x = shift_x - z * FX / safe_fz
+    gradient_y = shift_y - z * FY / safe_fz
+    half_period = FX.shape[0] * pitch / 2
+    abs_x = gradient_x.abs()
+    abs_y = gradient_y.abs()
+    weight_x = (abs_x < half_period).to(torch.float32)
+    weight_x = weight_x + 0.5 * (abs_x == half_period).to(torch.float32)
+    weight_y = (abs_y < half_period).to(torch.float32)
+    weight_y = weight_y + 0.5 * (abs_y == half_period).to(torch.float32)
+    return propagating * weight_x * weight_y
+
+
+def center_pad_shifted_asm_tile(
+    tile: torch.Tensor,
+    pad_factor: int = 2,
+) -> tuple[torch.Tensor, int]:
+    """Center a square tile in the same FFT work grid used by shifted ASM."""
+    if tile.ndim != 2 or tile.shape[0] != tile.shape[1]:
+        raise ValueError("tile must be a square 2D tensor")
+    if not isinstance(pad_factor, int) or pad_factor < 1:
+        raise ValueError("pad_factor must be an integer >= 1")
+
+    n = tile.shape[0]
+    fft_size = pad_factor * n
+    offset = (fft_size - n) // 2
+    padded = torch.zeros(
+        (fft_size, fft_size),
+        dtype=tile.dtype,
+        device=tile.device,
+    )
+    padded[offset:offset + n, offset:offset + n] = tile
+    return padded, offset
+
+
+def shifted_asm_tile(
+    tile: torch.Tensor,
+    *,
+    wavelength: float,
+    z: float,
+    pitch: float,
+    shift_x: float,
+    shift_y: float,
+    pad_factor: int = 2,
+    bandlimit: bool = True,
+) -> torch.Tensor:
+    """Propagate one square complex input tile to a displaced same-sized tile.
+
+    Zero padding is *internal* (FFT length pad_factor * tile_size), not full-
+    image padding; it reduces circular wrap, but does not guarantee its absence.
+    """
+    if not torch.is_complex(tile):
+        raise TypeError("tile must be complex")
+    if wavelength <= 0 or pitch <= 0 or z <= 0:
+        raise ValueError("wavelength, pitch, z must be positive")
+    padded, offset = center_pad_shifted_asm_tile(tile, pad_factor)
+    n = tile.shape[0]
+    m = padded.shape[0]
+
+    FX, FY = shifted_asm_frequency_grid(m, pitch, device=tile.device)
+    radicand = wavelength**(-2) - FX.square() - FY.square()
+    propagating = radicand > 0
+    fz = torch.sqrt(torch.clamp(radicand, min=0))
+    # Calculate phase modulo 2pi for numerical accuracy for large kz*z.
+    # Keep z*fz itself in double precision to reduce cancellation if needed.
+    phase = 2 * math.pi * (z * fz + shift_x * FX + shift_y * FY)
+    h = torch.exp(1j * phase).to(tile.dtype)
+    if bandlimit:
+        mask = shifted_asm_bandlimit_mask(
+            FX,
+            FY,
+            wavelength=wavelength,
+            z=z,
+            pitch=pitch,
+            shift_x=shift_x,
+            shift_y=shift_y,
+        )
+        h = h * mask
+    else:
+        h = h * propagating
+    propagated = torch.fft.ifft2(torch.fft.fft2(padded) * h)
+    return propagated[offset:offset+n, offset:offset+n]
+
+
+def tiled_shifted_asm(
+    field: torch.Tensor,
+    *,
+    tile_size: int,
+    wavelength: float,
+    z: float,
+    pitch: float,
+    pad_factor: int = 2,
+    bandlimit: bool = True,
+) -> torch.Tensor:
+    """Propagate a square field by summing every shifted tile contribution.
+
+    The input and output planes use the same square tiling.  For each output
+    tile, contributions from all input tiles are propagated with
+    :func:`shifted_asm_tile` and coherently summed.  The assembly uses only
+    differentiable PyTorch operations, so gradients flow back to ``field``.
+    """
+    if field.ndim != 2 or field.shape[0] != field.shape[1]:
+        raise ValueError("field must be a square 2D tensor")
+    if not torch.is_complex(field):
+        raise TypeError("field must be complex")
+    if not isinstance(tile_size, int) or tile_size < 1:
+        raise ValueError("tile_size must be an integer >= 1")
+
+    field_size = field.shape[0]
+    if field_size % tile_size != 0:
+        raise ValueError("field size must be divisible by tile_size")
+
+    tiles_per_axis = field_size // tile_size
+    input_tiles = [
+        (
+            row,
+            column,
+            field[
+                row * tile_size:(row + 1) * tile_size,
+                column * tile_size:(column + 1) * tile_size,
+            ],
+        )
+        for row in range(tiles_per_axis)
+        for column in range(tiles_per_axis)
+    ]
+
+    output_tiles = []
+    for output_row in range(tiles_per_axis):
+        for output_column in range(tiles_per_axis):
+            contributions = []
+            for input_row, input_column, input_tile in input_tiles:
+                contributions.append(
+                    shifted_asm_tile(
+                        input_tile,
+                        wavelength=wavelength,
+                        z=z,
+                        pitch=pitch,
+                        shift_x=(output_row - input_row) * tile_size * pitch,
+                        shift_y=(output_column - input_column)
+                        * tile_size
+                        * pitch,
+                        pad_factor=pad_factor,
+                        bandlimit=bandlimit,
+                    )
+                )
+            output_tiles.append(torch.stack(contributions).sum(dim=0))
+
+    tiled = torch.stack(output_tiles).reshape(
+        tiles_per_axis,
+        tiles_per_axis,
+        tile_size,
+        tile_size,
+    )
+    return tiled.permute(0, 2, 1, 3).reshape(field_size, field_size)
+
+
+class TiledShiftedAngularSpectrum(nn.Module):
+    """Differentiable all-to-all tiled shifted-ASM propagator.
+
+    Unlike :func:`tiled_shifted_asm`, this module precomputes every transfer
+    function.  Reuse one instance during iterative optimization.
+    """
+
+    def __init__(
+        self,
+        field_size: int,
+        tile_size: int,
+        wavelength: float,
+        z: float,
+        pitch: float,
+        pad_factor: int = 2,
+        bandlimit: bool = True,
+    ):
+        super().__init__()
+        if not isinstance(field_size, int) or field_size < 1:
+            raise ValueError("field_size must be an integer >= 1")
+        if not isinstance(tile_size, int) or tile_size < 1:
+            raise ValueError("tile_size must be an integer >= 1")
+        if field_size % tile_size != 0:
+            raise ValueError("field_size must be divisible by tile_size")
+        if not isinstance(pad_factor, int) or pad_factor < 1:
+            raise ValueError("pad_factor must be an integer >= 1")
+        if wavelength <= 0 or pitch <= 0 or z <= 0:
+            raise ValueError("wavelength, pitch, z must be positive")
+
+        self.field_size = field_size
+        self.tile_size = tile_size
+        self.tiles_per_axis = field_size // tile_size
+        self.pad_factor = pad_factor
+
+        fft_size = pad_factor * tile_size
+        FX, FY = shifted_asm_frequency_grid(fft_size, pitch)
+        radicand = wavelength**(-2) - FX.square() - FY.square()
+        propagating = radicand > 0
+        fz = torch.sqrt(torch.clamp(radicand, min=0))
+
+        coordinates = [
+            (row, column)
+            for row in range(self.tiles_per_axis)
+            for column in range(self.tiles_per_axis)
+        ]
+        transfer_functions = []
+        for output_row, output_column in coordinates:
+            output_transfers = []
+            for input_row, input_column in coordinates:
+                shift_x = (output_row - input_row) * tile_size * pitch
+                shift_y = (output_column - input_column) * tile_size * pitch
+                phase = 2 * math.pi * (
+                    z * fz + shift_x * FX + shift_y * FY
+                )
+                transfer = torch.exp(1j * phase).to(torch.complex64)
+                if bandlimit:
+                    mask = shifted_asm_bandlimit_mask(
+                        FX,
+                        FY,
+                        wavelength=wavelength,
+                        z=z,
+                        pitch=pitch,
+                        shift_x=shift_x,
+                        shift_y=shift_y,
+                    )
+                    transfer = transfer * mask
+                else:
+                    transfer = transfer * propagating
+                output_transfers.append(transfer)
+            transfer_functions.append(torch.stack(output_transfers))
+
+        self.register_buffer(
+            "transfer_functions",
+            torch.stack(transfer_functions),
+        )
+
+    def forward(self, field: torch.Tensor) -> torch.Tensor:
+        """Propagate one complex ``field_size x field_size`` wavefront."""
+        expected_shape = (self.field_size, self.field_size)
+        if field.ndim != 2 or tuple(field.shape) != expected_shape:
+            raise ValueError(
+                f"field must have shape {expected_shape}, got {tuple(field.shape)}"
+            )
+        if not torch.is_complex(field):
+            raise TypeError("field must be complex")
+
+        tile_size = self.tile_size
+        tile_count = self.tiles_per_axis**2
+        input_tiles = (
+            field.reshape(
+                self.tiles_per_axis,
+                tile_size,
+                self.tiles_per_axis,
+                tile_size,
+            )
+            .permute(0, 2, 1, 3)
+            .reshape(tile_count, tile_size, tile_size)
+        )
+
+        fft_size = self.pad_factor * tile_size
+        offset = (fft_size - tile_size) // 2
+        padded = field.new_zeros((tile_count, fft_size, fft_size))
+        padded[
+            :,
+            offset:offset + tile_size,
+            offset:offset + tile_size,
+        ] = input_tiles
+
+        spectra = torch.fft.fft2(padded)
+        propagated = torch.fft.ifft2(
+            spectra.unsqueeze(0) * self.transfer_functions
+        )
+        output_tiles = propagated[
+            :,
+            :,
+            offset:offset + tile_size,
+            offset:offset + tile_size,
+        ].sum(dim=1)
+
+        tiled = output_tiles.reshape(
+            self.tiles_per_axis,
+            self.tiles_per_axis,
+            tile_size,
+            tile_size,
+        )
+        return tiled.permute(0, 2, 1, 3).reshape(expected_shape)

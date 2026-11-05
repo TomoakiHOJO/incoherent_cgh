@@ -1,0 +1,916 @@
+
+--- PDF PAGE 1 ---
+Shifted angular spectrum method for off-axis
+numerical propagation
+Kyoji Matsushima*
+1Department of Electrical and Electronic Engineering, Kansai University, 3-3-35 Yamate-cho, Suita,
+Osaka 564-8680, Japan
+*matsu@kansai-u.ac.jp
+Abstract: A novel method is proposed for simulating free-space
+propagation from an input source field to a destination sampling window
+laterally shifted from that in the source field. This off-axis type numerical
+propagation is realized using the shifted-Fresnel method (Shift-FR) and is
+very useful for calculating non-paraxial and large-scale fields. However, the
+Shift-FR is prone to a serious problem, in that it causes strong aliasing
+errors in short distance propagation. The proposed method, based on the
+angular spectrum method, resolves this problem. Numerical examples as
+well as the formulation are presented.
+©2010 Optical Society of America
+OCIS codes: (050.1940) Diffraction; (090.1760) Computer holography; (070.0070) Fourier
+optics and signal processing.
+References and links
+1. T. M. Kreis, M. Adams, and W. P. O. Jüptner, “Methods of digital holography: A comparison,” Proc. SPIE 3098,
+224–233 (1997).
+2. F. Zhang, I. Yamaguchi, and L. P. Yaroslavsky, “Algorithm for reconstruction of digital holograms with
+adjustable magnification,” Opt. Lett. 29(14), 1668–1670 (2004).
+3. L. Yu, and M. K. Kim, “Pixel resolution control in numerical reconstruction of digital holography,” Opt. Lett.
+31(7), 897–899 (2006).
+4. D. Wang, J. Zhao, F. Zhang, G. Pedrini, and W. Osten, “High-fidelity numerical realization of multiple-step
+Fresnel propagation for the reconstruction of digital holograms,” Appl. Opt. 47(19), D12–D20 (2008).
+5. R. P. Muffoletto, J. M. Tyler, and J. E. Tohline, “Shifted Fresnel diffraction for computational holography,” Opt.
+Express 15(9), 5631–5640 (2007), http://www.opticsinfobase.org/oe/abstract.cfm?URI=oe-15-9-5631.
+6. M. Sypek, “Light propagation in the Fresnel region. New numerical approach,” Opt. Commun. 116(1-3), 43–48
+(1995).
+7. 8. J. W. Goodman, Introduction to Fourier Optics, 2nd ed. (McGraw-Hill, 1996), chap. 3.10.
+K. Matsushima, and T. Shimobaba, “Band-limited angular spectrum method for numerical simulation of free-
+space propagation in far and near fields,” Opt. Express 17(22), 19662–19673 (2009),
+http://www.opticsinfobase.org/oe/abstract.cfm?URI=oe-17-22-19662.
+9. K. Matsushima, H. Schimmel, and F. Wyrowski, “Fast calculation method for optical diffraction on tilted planes
+by use of the angular spectrum of plane waves,” J. Opt. Soc. Am. A 20(9), 1755–1762 (2003),
+http://www.opticsinfobase.org/josaa/abstract.cfm?URI=josaa-20-9-1755.
+10. K. Matsushima, “Formulation of the rotational transformation of wave fields and their application to digital
+holography,” Appl. Opt. 47(19), D110–D116 (2008), http://www.opticsinfobase.org/ao/abstract.cfm?URI=ao-47-
+19-D110.
+11. N. Delen, and B. Hooker, “Free-space beam propagation between arbitrarily oriented planes based on full
+diffraction theory: a fast Fourier transform approach,” J. Opt. Soc. Am. A 15(4), 857–867 (1998).
+12. S. J. Jeong, and C. K. Hong, “Pixel-size-maintained image reconstruction of digital holograms on arbitrarily
+tilted planes by the angular spectrum method,” Appl. Opt. 47(16), 3064–3071 (2008).
+13. S. De Nicola, A. Finizio, G. Pierattini, P. Ferraro, and D. Alfieri, “Angular spectrum method with correction of
+anamorphism for numerical reconstruction of digital holograms on tilted planes,” Opt. Express 13(24), 9935–
+9940 (2005).
+14. K. Matsushima, “Computer-generated holograms for three-dimensional surface objects with shade and texture,”
+Appl. Opt. 44(22), 4607–4614 (2005), http://www.opticsinfobase.org/ao/abstract.cfm?URI=ao-44-22-4607.
+15. K. Matsushima, and S. Nakahara, “Extremely high-definition full-parallax computer-generated hologram created
+by the polygon-based method,” Appl. Opt. 48(34), H54–H63 (2009),
+http://www.opticsinfobase.org/oe/abstract.cfm?URI=oe-17-22-19662.
+16. J. W. Goodman, Introduction to Fourier Optics, 2nd ed. (McGraw-Hill, 1996), chap. 2.2.
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18453
+--- PDF PAGE 2 ---
+1. Introduction
+A variety of numerical methods for free space propagation are required for computational
+holography, such as digital holography (DH) or computer-generated holograms (CGH). DH
+can be regarded as analog to digital (A/D) conversion of optical wave fields, whereas CGH is
+digital to analog (D/A) conversion. Evolution of these conversions may contribute to the
+feasibility of digital signal processing (DSP) of light, in which numerical simulation of free-
+space propagation plays a role in the signal processing.
+The first category of free-space propagation is propagation between parallel planes [1]. In
+this category, various methods, such as the single Fourier-transform-based Fresnel method
+(SFT-FR) [1–5] and the convolution-based Fresnel method (CV-FR) [1,6], are continually
+being proposed. However, the angular spectrum-based method (AS) [7] is potentially the most
+powerful, because it is rigorously derived from the Rayleigh-Sommerfeld integral. However,
+the traditional AS cannot serve as an all-round method in a numerical implementation due to
+sampling problems. The author recently proposed the band-limited AS (BL-AS) to avoid the
+sampling problems [8]. This is a simple, yet effective, improvement of the AS that magnifies
+the range of the effective propagation distance of the AS.
+Another category of free space propagation is propagation between non-parallel planes
+[9–12]. The AS also plays an important role in this category. The rotational transformation of
+wave fields [9,10], formulated as an expansion of the AS, makes it possible to calculate wave
+fields in arbitrarily tilted planes from a given source field. This method is used for clear
+imaging of deeply tilted surfaces [10,13] and forming surface sources of light in the polygon-
+based method for creating CGHs of surface-modeled objects [14].
+Recently, a new category of free space propagation, off-axis numerical propagation, was
+added to the field. This involves propagation between parallel planes, but with the sampling
+window of the output destination field shifted from that of the input source field. This is very
+useful in cases where a field is not paraxial and travels in an off-axis direction. In such cases,
+the sampling window needs to be expanded in conventional methods, as described in Section
+2. This generally leads to a much higher computational effort. The techniques of off-axis
+numerical propagation can remove this difficulty. Off-axis numerical propagation is also
+useful for the propagation of large-scale wave fields that cannot be stored simultaneously in
+main memory due to the size of the data. An extremely high-definition CGH, reconstructing
+true fine 3D images, can also be calculated using off-axis numerical propagation [15].
+The most notable method for off-axis numerical propagation is the shifted Fresnel method
+(Shift-FR) [5]. This excellent technique is derived from the SFT-FR using a scaled FFT and
+includes the capabilities of off-axis propagation and a variable sampling interval. However,
+the Shift-FR has a serious problem in that it causes strong aliasing when applied to short
+distance propagation for given sampling intervals and field sizes, as discussed in Section 4.
+The novel method for off-axis numerical propagation proposed in this paper is a
+generalization of the BL-AS introduced in [8]. Therefore, the proposed method, called the
+shifted angular spectrum method (Shift-AS), does not cause any aliasing errors in short
+distance propagation, unlike the Shift-FR. The formulation thereof and numerical examples
+are presented in the following sections.
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18454
+--- PDF PAGE 3 ---
+Extended sampling
+window
+y
+y
+x
+Destination
+samplingwindow
+x
+Regionof
+interest
+Source
+samplingwindow
+Source
+sampling window
+(a) (b)
+Fig. 1. Calculation of the diffracted field using (a) conventional methods and (b) methods for
+off-axis propagation, where the region of interest is apart from the optical axis in the
+destination pane.
+2. Off-axis numerical propagation
+In numerical propagation of wave fields, the destination field is sometimes required to be in a
+region set apart from the optical axis in the destination plane. This situation is depicted in
+Fig. 1. The source sampling area is placed around the origin of the coordinate system, whereas
+the region of interest in the destination plane is located apart from the origin. In this case, the
+destination field is generally calculated by the following procedure:
+Step 1. Extend the source sampling window so that the sampling window includes the
+region of interest after numerical propagation.
+Step 2. Pad the extended source sampling window with zeros.
+Step 3. Numerically propagate the source wave field onto the destination plane.
+Step 4. Cut out the region of interest from the destination sampling window.
+Here, in Step 3, the source wave field is propagated using conventional numerical methods
+that do not change the sampling interval, such as the CV-FR, AS, or BL-AS. The diffracted
+field can be calculated using this procedure. However, the procedure usually requires a huge
+computational effort, especially in cases where the region of interest is far from the optical
+axis.
+On the other hand, as shown in Fig. 1(b), a numerical method can compute directly the
+diffracted field in a sampling window set apart from the optical axis without extending the
+sampling window. This type of propagation is referred to as off-axis numerical propagation in
+this paper. The most notable method for off-axis numerical propagation is the Shift-FR [5],
+which makes it possible to change the sampling distance and the center of the sampling area
+in the destination plane by applying a scaled FFT to the SFT-FR method. Although this is an
+excellent method, it causes a serious problem in short-distance propagation as discussed in
+Section 4.
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18455
+--- PDF PAGE 4 ---
+y
+ˆ
+y
+x
+ˆ
+x
+y0
+x0
+ˆ ˆ ˆ ( , , ) g x y z
+( , ,0) g x y 0
+z0
+z
+Source sampling
+window
+Destination sampling
+window
+Fig. 2. The coordinate system used for formulation.
+3. Formulation of the shifted angular spectrum method
+3.1 The angular spectrum method for shifted coordinates
+The coordinate system used for the formulation is shown in Fig. 2. The source field ( , , 0) g x y
+is given in the source plane ( , , 0) x y , while the destination field 0
+ˆ ˆ ( , , ) g x y z is given in the
+destination plane 0
+ˆ ˆ ( , , ) x y z , in that the origin of the lateral coordinates ˆ
+x and ˆ
+y is shifted
+from the source coordinates as follows:
+ˆ
+= −
+x x x
+0
+(1)
+ˆ
+= −
+y y y
+0
+x y= Without any shifts ( 0 0 0
+= ), the spectrum of the destination field is given by a
+convolution form of the Rayleigh-Sommerfeld integral (see Section 2.1 in [8]).
+ˆ ˆ ˆ ˆ ( , , ) ( , , ) ( , , )
+g x y z = =
+g x y z g x y z
+0 0 0
+′ ′ ′ ′ ′ ′
+= − − ∫∫ (2)
+( , , 0) ( , , )
+g x y h x x y y z dx dy
+0
+where 0 ( , , ) h x y z is the propagation kernel (the impulse response) of the Rayleigh-
+Sommerfeld formula. This convolution is rewritten using the convolution theorem as:
+0 0 ( , ; ) ( , ; 0) ( , ; ), G u v z G u v H u v z= (3)
+where u and v are Fourier frequencies with respect to x and y , respectively. The spectrum
+of the source field is given as:
+= − +
+G u v g x y i ux vy dxdy
+( , ; 0) ( , , 0) exp 2 ( )
+[ ]
+π
+∫∫ (4)
+=
+F g x y
+{ }
+( , , 0) .
+Here, F represents the Fourier transform. The transfer function 0 ( , ; ) H u v z is given by:
+H u v z i wz
+=
+( , ; ) exp 2 ,
+0 0
+[ ]
+π
+1/2 2 2 2 2 2 2
+ − − + ≤
+λ λ− −
+
+w w u v
+( , )
+( )
+⋯
+u v u v
+= =   
+0 otherwise
+⋯
+(5)
+where λ denotes the wavelength.
+In cases with shifted coordinates ( 0 0
+x ≠ and/or 0 0
+y ≠ ), Eq. (2) is rewritten as:
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18456
+--- PDF PAGE 5 ---
+ˆ ˆ ˆ ˆ ˆ ( , , ) ( , , )
+= + +
+g x y z g x x y y z
+0 0 0 0
+′ ′ ′ ′ ′ ′ = + − + − ∫∫ ˆ ˆ ( , , 0) ( , , ) .
+g x y h x x x y y y z dx dy
+0 0 0
+(6)
+This can be rewritten using the convolution theorem and shift theorem of the Fourier
+transform as:
+ˆ ˆ
+G u v z =
+G u v H u v z
+( , ; ) ( , ; 0) ( , ; ),
+0 0
+ˆ
+= +
+H u v z H u v z i x u y v
+( , ; ) ( , ; ) exp[ 2 ( )]
+π
+0 0 0 0
+= + +
+exp[ 2 ( )]
+i x u y v z w
+π
+0 0 0
+Consequently, we obtain the destination field as follows:
+(7)
+ˆ
+ˆ ˆ ˆ ( , , ) ( , ; ) . g x y z F G u v z−
+= (8)
+0 0
+{ }1
+Nevertheless, simple numerical implementations of the above procedure are most likely to
+cause considerable sampling problems as described in the next section.
+3.2 One-dimensional wave fields
+For simplicity, one-dimensional wave fields that are a function of x are discussed in this
+section. In this case, the transfer function of Eq. (7) is redefined as follows:
+ˆ
+H u z =
+i u z
+( ; ) exp ( ; ) ,
+0 0
+[ ]
+φ
+( )
+1/2
+2 2
+  = + −    
+φ π λ−
+( ; ) 2 .
+u z x u z u
+0 0 0
+The local signal frequency of the transfer function is given by [16]:
+(9)
+1
+∂
+φ
+f
+u
+=
+2
+π
+∂
+u
+(10)
+u
+= −
+x z
+,
+( )0 0 1/2
+λ−
+2 2
+−
+u
+where the local signal frequency denotes neither physical frequencies of time nor space, but
+the frequency of peaks and valleys in the function 0 ( ; ) H u z in a certain period u. Therefore,
+supposing that the transfer function is sampled at intervals of u
+∆ , the Nyquist theorem
+requires the following relation to avoid sampling problems:
+u f− ∆ ≥ (11)
+1 2 . u
+By substituting Eq. (10) into Eq. (11), the Nyquist condition is rewritten as:
+1 1 1 1
+u
+    − ≤ ≤ +     ∆ ∆     −
+x x
+(12)
+1/2
+( )0 0
+2 2
+u z u z u
+0 0
+λ−
+2 2
+Finally, the conditions are summarized in the following three cases:
+− +
+( ) ( )
+ < < <
+u u u S x
+⋯
+if
+limit limit 0
+− < < x
+− +
+( ) ( )
+ − < < − ≤ −
+u u u S x S
+⋯
+if
+− ≤ <
+limit limit 0
+x x
+− +
+( ) ( )
+
+u u u x S
+⋯
+if
+limit limit 0
+x
+(13)
+where 1
+= ∆ (2 )
+x S u−
+is the size of the source sampling window. Here, it should be noted that
+the size of the sampling window is given by 1
+x S u−
+= ∆ , and not by 1
+(2 )
+x S u−
+= ∆ , since the
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18457
+--- PDF PAGE 6 ---
+source sampling window is doubled to linearize the discrete convolution, as described in
+Section 2.2 in [8]. The constant ( )
+u
+limit
+± is given by
+−
+1/2
+−
+2
+± −
+( ) 2 1
+    ≡ ± +     ∆      
+u x z
+1 1 .
+λ
+limit 0 0
+2
+u
+(14)
+1/2 2 1
+Where 0 0
+x = , this agrees with
+−
+limit (2 ) 1 u uz λ−
+  ≡ ∆ +   defined in Eq. (13) in [8].
+( )
+−
+u−
+limit
++
+( )
+u
+limit
+Aliasing error
+ˆ
+Re ( ; ) H u z
+{ }0
+u
+λ −1/10
+ˆ
+Fig. 3. Example of a sampled transfer function. Only the real part of 0
+( ; ) H u z is depicted in
+N=
+the sampling interval 1 1 (2 ) (2 ) x x u S N x− − ∆ = = ∆ , where 1024
+, 2
+x λ
+∆ = ,
+x
+x S = + , and 0 20 x
+0 / 2
+z S=
+.
+x
+Table 1. Constants used for the band-limit to avoid aliasing errors
+Case 0
+u width
+v
+u Case 0 v width
+x S x < ( ) ( )
+limit limit ( ) 2 u u
++ −
++ − + ( ) ( )
+−
+0
+limit limit u u
+y S y < ( ) ( )
+limit limit ( ) 2 v v
++ −
+0
++ − + ( ) ( )
+−
+limit limit v v
++ −
+−
+0 x x S x S − ≤ < ( ) ( )
+limit limit ( ) 2 u u
+( ) ( )
++ −
+limit limit u u
+−
++ − + 0 y y S y S − ≤ < ( ) ( )
+limit limit ( ) 2 v v
+( ) ( )
++ − +
+limit limit v v
+x S ≤ − ( ) ( )
+0 x
+limit limit ( ) 2 u u
+− +
+−
++ − − + ( ) ( )
+limit limit u u
+y S ≤ − ( ) ( )
+0 y
+limit limit ( ) 2 v v
+− +
+−
++ − − + ( ) ( )
+limit limit v v
+ˆ
+An example of the sampled function of 0
+( ; ) H u z is depicted in Fig. 3. Here, the center of
+the destination sampling window is shifted by an amount half the size of the sampling window
+in this example, i.e., 0 / 2
+x S = + is assumed. Since aliasing errors occur below ( )
+− or
+u−
+x
+limit
+above ( )
+u
+limit
++ , in this case the sampled transfer function and the source field should be band-
+limited within ( ) ( )
+− + − < < to avoid aliasing errors.
+u u u
+limit limit
+Consequently, the transfer function for shifted coordinates is given by:
+ˆ ˆ
+  −
+u u
+′
+H u z H u z
+0
+( ; ) ( ; ) rect ,
+0 0
+=     (15)
+u
+width
+where rect( ) ξ is a rectangular function with unity width. The constants 0
+u and width
+u are
+given in Table 1.
+3.3 Two-dimensional wave fields
+In two-dimensional cases, the Nyquist condition is given as two-dimensional regions in the
+ˆ
+( , ) u v plane. The local signal frequencies of the function ( , ; ) exp[ ( , ; )] H u v z i u v z φ= 0 0
+given by:
+are
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18458
+--- PDF PAGE 7 ---
+1 1
+∂ ∂
+φ φ
+u v f x z f y z
+= = − = = −
+, , 2 2u v
+π π
+∂ ∂ (16)
+0 0 0 0
+u w v w
+( , ; ) 2 ( where 0 0 0 0
+) u v z x u y v z w φ π = + + . The Nyquist conditions are given by:
+u f− ∆ ≥ (17)
+1 2 , u
+v f− ∆ ≥ (18)
+1 2 , v
+where 1
+∆ = v S−
+(2 ) y
+is the sampling interval and Sy is the size of the source sampling window
+in the y direction. Note that the sampling window is also doubled in the y direction to linearize
+the discrete convolution.
+Both conditions Eqs. (17) and (18) should be satisfied simultaneously to avoid sampling
+problems in two-dimensional wave fields. Since these conditions are very similar, let us
+formulate the region that satisfies only condition Eq. (17) in the ( , ) u v space as follows:
+Case (i): 0
+x S x <
+2 2 2 2
+u v u v
+u
+≥ + ≥ + ≤
+0 and 1 and 1,
+2 2 2 2
+− +
+( ) ( )
+u u λ λ− −
+       
+limit limit
+(19)
+Case (ii): 0 x x S x S − ≤ <
+2 2 2 2
+u v u v
+1 and 0 or 1 and 0 ,
+        + ≤ ≤ + ≤ >                
+u u
+(20)
+2 2 2 2
+− +
+( ) ( )
+u u λ λ− −
+limit limit
+Case (iii): 0 x
+x S ≤ −
+2 2 2 2
+u v u v
+u
+≤ + ≥ + ≤
+0 and 1 and 1.
+(21)
+2 2 2 2
++ −
+( ) ( )
+u u λ λ− −
+       
+limit limit
+Here, the region satisfying the other condition [Eq. (18)] is simply obtained by switching
+the symbols x and u to y and v in the above relations, respectively. Note that the region
+under the conditions 0 0
+y= x = or 0 0
+, that is, the special case of (ii) is given by:
+2 2 2 2
+1, 1. u v u v
++ ≤ + ≤ (22)
+2 2 2 2
+u v λ λ− −
+limit limit
+These agree with relations Eqs. (18) and (19) in [8].
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18459
+--- PDF PAGE 8 ---
+v
+λ−1
+v
+λ−1
+−λ−1
+u
+λ−1
+−λ−1
+x S x − ≤ <
+0 0
+v
+λ−1
+−λ−1
+x S ≤ <
+0 x
+0
+v
+λ−1
+u
+−λ−1
+λ−1
+2 2
+u v
++ =
+1
+2 2
++
+( )
+   
+u λ−
+limit
+2 2
+u v
++ =
+λ−
+2 2
+v
+limit
+1
+u
+λ−1
+−λ−1
+2 2
+u v
++ =
+2 2
+−
+( )
+   
+u λ−
+limit
+1
+Case (ii)
+2 2
+u v
++ =
+2 2
++
+( )
+   
+u λ−
+limit
+1
+2 2
+u v
++ =
+λ−
+2 2
+v
+limit
+1
+u
+λ−1
+−λ−1
+−λ−1
+2 2
+u v
++ =
+2 2
+−
+( )
+   
+u λ−
+limit
+1
+−λ−1
+Case (i) : 0
+x S x <
+Case (iii) :
+x S ≤ −
+0 x
+Fig. 4. Schematic illustrations of frequency regions to avoid aliasing errors of the sampled
+transfer function. Here, 0 0
+x ≠ and 0 0
+y=
+.
+Relations Eqs. (19)–(21) for shifting 0 x give a region specified by the combination of
+vertical ellipsoidal regions with a major diameter 2λ−1 in the (u, v) plane, while the relations
+for shifting 0
+y give horizontal ellipsoidal regions. Figure 4 shows these ellipsoidal regions in
+cases where 0 0
+y= x ≠ and 0 0
+. In this figure, the overlap regions that satisfy both Nyquist
+conditions Eqs. (17) and (18) are schematically depicted as red-hatched areas. The sampled
+transfer function should be limited in the overlap region to avoid sampling problems. This is
+equivalent to limiting the bandwidth of the source field within the overlap region.
+Here, note that the inside ellipse in Case (i) is switched to the outside ellipse in Case (iii).
+This switching occurs when 0 x changes its sign in Case (ii). Although Eq. (20) seems, in a
+sense, to be written as a separate form, the mathematical expression of Case (ii) is the same,
+irrespective of the sign of 0 x.
+3.4 Approximated rectangular region to avoid aliasing errors
+Regions that avoid sampling problems are considerably more complicated in two-dimensional
+wave fields. However, in most cases where 0 and x y z S S > , the two-dimensional region can
+be approximated as a simple rectangular region by combining the one-dimensional relations
+of Eq. (13). An example of the approximated region is illustrated schematically in Fig. 5.
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18460
+--- PDF PAGE 9 ---
+v
+λ−1
+−λ−1
+λ−1
+u
++
+( )
+−
+v
+limit
+( )
+−
+limit v−
+−λ−1
+( )
++
+u− ( )
+u
+limit
+limit
+Fig. 5. Schematic illustrating the approximated rectangular region for the band-limit of a two-
+dimensional wave field. Here, the region is depicted with x S > + and 0 y
+0 x
+y S < − as an
+example.
+Finally, the sampled transfer function for two-dimensional wave fields is approximately
+given by:
+ˆ ˆ
+    − −
+u u v v
+′
+H u v z H u v z
+0 0
+( , ; ) ( , ; ) rect rect ,
+0 0
+=         (23)
+u v
+width width
+where the additional constants are listed in Table 1 with:
+−
+1/2
+−
+2
+± −
+( ) 2 1
+1 1 .
+λ
+    ≡ ± +     ∆      
+limit 0 0
+2 v y z
+v
+(24)
+4. Numerical verification of the shifted angular spectrum method
+The optical setup used for numerical verification is shown in Fig. 6(a). We assume that a
+plane wave travels at an incident angle of θ. Supposing that the plane wave is diffracted by a
+circular aperture, we calculate the diffracted field in the plane at position 0
+z . Here, the source
+field including the plane wave and the aperture is sampled at intervals of ∆ = ∆ = and
+x y µ
+8 m
+the number of sampling points is 1024
+x y N N= = . Thus, the source sampling area is
+x y S S × = × 8.192 8.192 mm
+2
+. The incident angle and wavelength of the plane wave are
+θ= and 532 nm
+1.5
+λ= , respectively. The amplitude and phase images of the sampled
+source field are shown in Fig. 6(b).
+x
+z0
+θ
+Plane wave
+z
+Sy=
+8.192 mm
+y
+D= 6 mm
+Amp. Phase
+x
+Sx
+=
+Circularaperture
+8.192 mm
+(a) (b)
+Fig. 6. Setup for (a) numerical simulation of off-axis propagation, and (b) the sampled source
+field used in the simulation.
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18461
+--- PDF PAGE 10 ---
+BL-AS
+Shift-FR
+Shift-AS
+(This work)
+(a) z0 = 5 cm, x0 = 0.4 cm
+(b) z0 = 10 cm, x0 = 0.4 cm (c) z0 = 40 cm, x0 = 1 cm
+Fig. 7. Amplitude images of the destination fields calculated for different propagation and shift
+distances using three different methods.
+The diffracted field is calculated using three different methods: the band-limited angular
+spectrum (BL-AS), shifted Fresnel (Shift-FR), and shifted angular spectrum method (Shift-
+AS) proposed in this paper. Since the BL-AS is not a method for off-axis numerical
+propagation, the number of sampling points in the source field is doubled both on the x- and y-
+axes so that the diffracted field is included within the destination sampling window. In
+addition, the approximated transfer function given by Eq. (23) is used for calculating the
+Shift-AS.
+The calculated destination field is shown in Fig. 7(a)–7(c) for three positions of z0. The
+shift of the destination sampling window is x0 = 0.4 cm both for z0 = 5 cm in (a) and 10 cm in
+(b), whereas x0 = 1 cm for z0 = 40 cm in (c). In the case of z0 = 5 cm in (a), the position of the
+destination field is shifted slightly along the x-axis because of the slanted plane wave. In this
+case, the field calculated by the Shift-AS agrees with that by the BL-AS, whereas the field by
+the Shift-FR disagrees with these fields because of the aliasing error. The field calculated by
+the Shift-FR is also not normal in z0 = 10 cm in (b), while the BL-AS and Shift-AS again give
+similar fields.
+In the case of z0 = 40 cm in (c), the destination field lies outside the extended sampling
+area of the BL-AS. However, the Shift-AS and Shift-FR can calculate the field within the
+sampling area owing to their off-axis property. The Shift-FR, in this case, gives the same
+result as that using the Shift-AS, due to the long distance of the propagation.
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18462
+--- PDF PAGE 11 ---
+x
+Destination
+sampling
+window
+Sx
+min θ
+Sx
+z
+max θ
+z0
+Source
+sampling
+window
+Fig. 8. Model for discussing the highest and lowest spatial frequencies required for off-axis
+numerical propagation.
+5. Discussion on the limit frequency
+We limit the spatial frequencies of the source fields to a band specified by u
+( )
+± . This limit
+limit
+frequency can be physically interpreted as the local spatial frequency of the field emitted from
+a point within the source sampling window, as shown in Fig. 8. The highest spatial frequency
+is given by the field emitted from the point at the lower end of the source sampling window to
+the point at the upper end of the destination window. The lowest frequency is given in the
+same manner. Here, angles max θ and min θ in Fig. 8 are given by the geometry of the source
+and destination window as follows:
+1/2
+θ
+sin ( ) ,
+  = + + +  
+max 0 0 0
+( )
+x S z x S
+2
+x x
+(25)
+1/ 2
+θ
+  = − + −  
+sin ( ) .
+min 0 0 0
+( )
+x S z x S
+2
+x x
+By substituting 1
+= ∆ (2 )
+x S u−
+, the highest and lowest spatial frequencies are given by:
+= =
+u u
+θ λ
++
+( )
+sin ,
+high max l imit
+(26)
+= =
+u u
+θ λ
+−
+( )
+sin .
+low min l imit
+As a result, the limits imposed on the frequencies by the procedure to avoid sampling
+problems are in agreement with the highest and lowest frequencies. Therefore, we can
+interpret the condition specified by ( )
+u
+limit
+± as the frequency band that is required to physically
+propagate the source wave field onto the shifted destination area.
+6. Conclusion
+A numerical technique called the shifted angular spectrum method is proposed for off-axis
+numerical propagation. The Shift-AS is a generalization of the band-limited angular spectrum
+method, and therefore, the method does not have any defined restrictions on the propagation
+distance. This new method makes it possible to calculate exact wave fields without any
+aliasing errors, such as those caused by the shifted Fresnel method.
+Acknowledgments
+This work was partially supported by the Japan Society for the Promotion of Science
+(JSPS.KAKENHI) (no. 21500114).
+#131557 - $15.00 USD (C) 2010 OSA Received 12 Jul 2010; accepted 8 Aug 2010; published 13 Aug 2010
+16 August 2010 / Vol. 18, No. 17 / OPTICS EXPRESS 18463

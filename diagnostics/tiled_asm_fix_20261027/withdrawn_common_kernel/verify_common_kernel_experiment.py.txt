@@ -1,0 +1,87 @@
+"""Reproduce before/after energy and field agreement using actual example APIs."""
+from pathlib import Path
+from types import SimpleNamespace
+import contextlib
+import io
+import json
+import sys
+import time
+
+import numpy as np
+import torch
+
+ROOT=Path(__file__).resolve().parents[2]
+OUT=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT))
+from examples import tiled_shifted_asm as example
+from optics.propagation import AngularSpectrum
+
+
+def load_field(folder):
+    phase=torch.tensor(np.load(folder/'phase_hologram.npy'),dtype=torch.float32)
+    amplitude=float(np.load(folder/'optimized_amplitude.npy').item())
+    return amplitude*torch.exp(1j*phase)
+
+
+def energy(u):return u.abs().square().sum().double().item()
+
+
+@torch.no_grad()
+def main():
+    torch.set_num_threads(1)
+    torch.manual_seed(42)
+    n=example.N
+    current=load_field(example.DATA_DIR)
+    flat=torch.ones_like(current)
+    single=torch.zeros_like(current);single[64:128,64:128]=1
+    single_slm=torch.zeros_like(current);single_slm[64:128,64:128]=current[64:128,64:128]
+    cases=[('current_slm',current,.03),('flat_zero_phase',flat,.03),
+           ('random_phase',torch.exp(2j*torch.pi*torch.rand((n,n))),.03),
+           ('single_flat_input_tile',single,.03),('single_slm_input_tile',single_slm,.03),
+           ('old_saved_slm',load_field(ROOT/'data/propagation_slm'),.03),
+           ('two_plane_slm_z003',load_field(ROOT/'data/propagation2_slm'),.03),
+           ('two_plane_slm_z005',load_field(ROOT/'data/propagation2_slm'),.05),
+           ('near_zero_distance_flat',flat,1e-8),
+           ('near_zero_distance_single',single,1e-8)]
+    former=ROOT/'diagnostics/shifted_asm_energy_20261027'
+    for name,path in [('phase_only_boundary_free','phase_only_boundary_free_k1_l1.npy'),
+                      ('boundary_free_amplitude_phase','power_vector_no_zero_lines_original.npy')]:
+        cases.append((name,torch.tensor(np.load(former/path),dtype=torch.complex128),.03))
+    report={'method_before':'independently band-limited shifted ASM for each tile pair',
+            'method_after':'block convolution with one common full-ASM impulse response',
+            'tile_fft_size':example.PAD_FACTOR*example.TILE,
+            'reference_fft_size':example.REFERENCE_PAD_FACTOR*n,
+            'kernel_setup_limitation':'full reference FFT and impulse response are materialized during setup',
+            'cases':[]}
+    cfg=SimpleNamespace(nx=n,ny=n,lambdas=example.WAVELENGTH)
+    for name,u,z in cases:
+        started=time.perf_counter()
+        ref=AngularSpectrum(cfg,z,example.PITCH,example.PITCH,pad_factor=example.REFERENCE_PAD_FACTOR)(u)
+        with contextlib.redirect_stdout(io.StringIO()):
+            before=example.assemble_shifted_legacy(u,z)
+        after=example.assemble_shifted(u,z)
+        pin,pref,pbefore,pafter=map(energy,[u,ref,before,after])
+        relative=float(torch.linalg.vector_norm(after-ref)/torch.linalg.vector_norm(ref))
+        row=dict(case=name,z=z,dtype=str(u.dtype),input_energy=pin,full_asm_energy=pref,
+                 before_energy=pbefore,after_energy=pafter,full_to_input=pref/pin,
+                 before_to_input=pbefore/pin,after_to_input=pafter/pin,
+                 before_to_full=pbefore/pref,after_to_full=pafter/pref,
+                 corrected_field_relative_error=relative,elapsed_seconds=time.perf_counter()-started)
+        if name=='near_zero_distance_single':
+            row['neighbor_before_over_input']=energy(before[64:128,128:192])/pin
+            row['neighbor_after_over_input']=energy(after[64:128,128:192])/pin
+            row['neighbor_full_over_input']=energy(ref[64:128,128:192])/pin
+        if name=='current_slm':
+            for label,value in [('before',before),('after',after),('full',ref)]:
+                np.save(OUT/f'{label}_current_slm.npy',value.numpy())
+        report['cases'].append(row)
+        print(row,flush=True)
+        tolerance=2e-6 if u.dtype==torch.complex64 else 2e-11
+        assert relative<tolerance,(name,relative)
+        assert pafter<=pin*(1+2e-6),(name,pafter/pin)
+    report['all_checks_passed']=True
+    (OUT/'verification.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+    print('All before/after checks passed.',flush=True)
+
+
+if __name__=='__main__':main()

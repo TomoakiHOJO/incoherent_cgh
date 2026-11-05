@@ -1,0 +1,74 @@
+/Users/hojo_tomoaki/.matplotlib is not a writable directory
+Matplotlib created a temporary cache directory at /var/folders/rn/2m9dfpmn2dd9zs23c6ztm9t80000gn/T/matplotlib-t5383qii because there was an issue with the default path (/Users/hojo_tomoaki/.matplotlib); it is highly recommended to set the MPLCONFIGDIR environment variable to a writable directory, in particular to speed up the import of Matplotlib and to better support multiprocessing.
+Matplotlib is building the font cache; this may take a moment.
+{
+  "finite_differences": [
+    {
+      "parameter": [
+        12,
+        25
+      ],
+      "autograd": 5.442844134405004e-06,
+      "finite_difference": 5.442844126790636e-06,
+      "relative_error": 1.3989685838806546e-09
+    },
+    {
+      "parameter": [
+        100,
+        80
+      ],
+      "autograd": 6.079639949144653e-05,
+      "finite_difference": 6.079639940786974e-05,
+      "relative_error": 1.3746996374544402e-09
+    },
+    {
+      "parameter": [
+        210,
+        200
+      ],
+      "autograd": -2.8205561660603895e-07,
+      "finite_difference": -2.820556115057382e-07,
+      "relative_error": 1.808260653605831e-08
+    },
+    {
+      "parameter": "log_amplitude",
+      "autograd": -0.09323515180853377,
+      "finite_difference": -0.09323515146406751,
+      "relative_error": 3.6945964519707575e-09
+    }
+  ],
+  "manual_vs_autograd": {
+    "phase_relative_error": 2.0472613471156365e-07,
+    "log_amplitude_relative_error": 7.991162931375584e-08
+  },
+  "sampling_weights": [
+    {
+      "case": "fixed",
+      "full_mse": 0.002781248179155007,
+      "expected_random_patch_mse_if_crop_consistent": 0.001807582653015477,
+      "weight_sum": 0.9999999999999998,
+      "interior_to_corner_weight_ratio": 4096.0
+    },
+    {
+      "case": "random",
+      "full_mse": 1.0561688288894395,
+      "expected_random_patch_mse_if_crop_consistent": 1.4432248044395655,
+      "weight_sum": 0.9999999999999998,
+      "interior_to_corner_weight_ratio": 4096.0
+    }
+  ],
+  "shared_module_configuration": {
+    "actual_initial_phase": "zero",
+    "sampler_replaced": true,
+    "fixed_requested_initial_phase": "random",
+    "sampler_still_replaced_after_fixed_main": true
+  },
+  "same_origins_final_field_patch_losses": {
+    "samples": 64,
+    "seed": 20261027,
+    "actual_patch_mse_mean": 0.00807608869464552,
+    "actual_patch_mse_standard_error": 0.0009334269788354848,
+    "full_crop_mse_mean": 1.502196591844847,
+    "full_crop_mse_standard_error": 0.08005298665295126
+  }
+}

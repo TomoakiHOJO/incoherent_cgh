@@ -1,0 +1,131 @@
+/Users/hojo_tomoaki/.matplotlib is not a writable directory
+Matplotlib created a temporary cache directory at /var/folders/rn/2m9dfpmn2dd9zs23c6ztm9t80000gn/T/matplotlib-fzxcvdtc because there was an issue with the default path (/Users/hojo_tomoaki/.matplotlib); it is highly recommended to set the MPLCONFIGDIR environment variable to a writable directory, in particular to speed up the import of Matplotlib and to better support multiprocessing.
+Matplotlib is building the font cache; this may take a moment.
+{'case': 'uniform_zero_phase', 'method': 'production_tiled', 'pad_factor': 2, 'energy_ratio': 3.6602495952885112, 'field_relative_error_to_full_1024': 0.9732914576198701, 'mean_intensity': 3.6602495952885112}
+{'case': 'uniform_zero_phase', 'method': 'production_tiled', 'pad_factor': 3, 'energy_ratio': 0.9760525494390662, 'field_relative_error_to_full_1024': 0.00600877934815393, 'mean_intensity': 0.9760525494390662}
+{'case': 'uniform_zero_phase', 'method': 'production_tiled', 'pad_factor': 4, 'energy_ratio': 1.5691053942053013, 'field_relative_error_to_full_1024': 0.2718152745391629, 'mean_intensity': 1.5691053942053013}
+{'case': 'uniform_zero_phase', 'method': 'production_tiled', 'pad_factor': 8, 'energy_ratio': 0.9759621225100535, 'field_relative_error_to_full_1024': 0.0011367659195718185, 'mean_intensity': 0.9759621225100535}
+{'case': 'uniform_random_phase', 'method': 'production_tiled', 'pad_factor': 2, 'energy_ratio': 0.68315773612985, 'field_relative_error_to_full_1024': 0.1906779039258023, 'mean_intensity': 0.68315773612985}
+{'case': 'uniform_random_phase', 'method': 'production_tiled', 'pad_factor': 3, 'energy_ratio': 0.666115524893393, 'field_relative_error_to_full_1024': 0.09255122631706261, 'mean_intensity': 0.666115524893393}
+{'case': 'uniform_random_phase', 'method': 'production_tiled', 'pad_factor': 4, 'energy_ratio': 0.6654510325590555, 'field_relative_error_to_full_1024': 0.06789359412168924, 'mean_intensity': 0.6654510325590555}
+{'case': 'uniform_random_phase', 'method': 'production_tiled', 'pad_factor': 8, 'energy_ratio': 0.6648039485221691, 'field_relative_error_to_full_1024': 0.014739385190285484, 'mean_intensity': 0.6648039485221691}
+{'case': 'fixed', 'method': 'production_tiled', 'pad_factor': 2, 'energy_ratio': 2.409449681540226, 'field_relative_error_to_full_1024': 0.7335873624489988, 'mean_intensity': 0.5848560822477151, 'max_intensity_difference_from_saved_float32': 6.55907296254199e-07}
+{'case': 'fixed', 'method': 'production_tiled', 'pad_factor': 3, 'energy_ratio': 0.9144935163766569, 'field_relative_error_to_full_1024': 0.03084486897944274, 'mean_intensity': 0.22197894370929153}
+{'case': 'fixed', 'method': 'production_tiled', 'pad_factor': 4, 'energy_ratio': 1.261870903165507, 'field_relative_error_to_full_1024': 0.21652406519587877, 'mean_intensity': 0.3062993505869748}
+{'case': 'fixed', 'method': 'production_tiled', 'pad_factor': 8, 'energy_ratio': 0.9147019723340406, 'field_relative_error_to_full_1024': 0.004795142416628404, 'mean_intensity': 0.22202954312022372}
+{'case': 'random', 'method': 'production_tiled', 'pad_factor': 2, 'energy_ratio': 2.6986180533604185, 'field_relative_error_to_full_1024': 0.8388942246835899, 'mean_intensity': 1.4952481828723192, 'max_intensity_difference_from_saved_float32': 1.927526671163804e-06}
+{'case': 'random', 'method': 'production_tiled', 'pad_factor': 3, 'energy_ratio': 0.8947176316367367, 'field_relative_error_to_full_1024': 0.034119689304903125, 'mean_intensity': 0.4957444463927553}
+{'case': 'random', 'method': 'production_tiled', 'pad_factor': 4, 'energy_ratio': 1.2989868507704005, 'field_relative_error_to_full_1024': 0.23648003627819636, 'mean_intensity': 0.7197416195192369}
+{'case': 'random', 'method': 'production_tiled', 'pad_factor': 8, 'energy_ratio': 0.8942570823443629, 'field_relative_error_to_full_1024': 0.005906907551957488, 'mean_intensity': 0.49548926560061335}
+{
+  "parameters": {
+    "wavelength": 6.33e-07,
+    "z": 0.03,
+    "pitch": 1e-05
+  },
+  "n": 256,
+  "tile": 64,
+  "dtype": "complex128",
+  "energy_definition": "sum(abs(U)**2); common pitch**2 cancels in ratios",
+  "patches": [
+    {
+      "boundary": "inclusive",
+      "top": 64,
+      "left": 64,
+      "mean_intensity": 5.062069123766483
+    },
+    {
+      "boundary": "inclusive",
+      "top": 65,
+      "left": 65,
+      "mean_intensity": 1.0029159608354716
+    },
+    {
+      "boundary": "inclusive",
+      "top": 63,
+      "left": 63,
+      "mean_intensity": 1.0008877845094757
+    },
+    {
+      "boundary": "inclusive",
+      "top": 96,
+      "left": 96,
+      "mean_intensity": 1.0000000000039337
+    },
+    {
+      "boundary": "inclusive",
+      "top": 64,
+      "left": 65,
+      "mean_intensity": 2.2531821633259113
+    },
+    {
+      "boundary": "exclusive",
+      "top": 64,
+      "left": 64,
+      "mean_intensity": 0.06270568365543097
+    },
+    {
+      "boundary": "exclusive",
+      "top": 65,
+      "left": 65,
+      "mean_intensity": 1.0029159608354716
+    },
+    {
+      "boundary": "exclusive",
+      "top": 63,
+      "left": 63,
+      "mean_intensity": 1.0008877845094757
+    },
+    {
+      "boundary": "exclusive",
+      "top": 96,
+      "left": 96,
+      "mean_intensity": 1.0000000000039337
+    },
+    {
+      "boundary": "exclusive",
+      "top": 64,
+      "left": 65,
+      "mean_intensity": 0.2507758645554844
+    },
+    {
+      "boundary": "half",
+      "top": 64,
+      "left": 64,
+      "mean_intensity": 1.0003153072669377
+    },
+    {
+      "boundary": "half",
+      "top": 65,
+      "left": 65,
+      "mean_intensity": 1.0029159608354716
+    },
+    {
+      "boundary": "half",
+      "top": 63,
+      "left": 63,
+      "mean_intensity": 1.0008877845094757
+    },
+    {
+      "boundary": "half",
+      "top": 96,
+      "left": 96,
+      "mean_intensity": 1.0000000000039337
+    },
+    {
+      "boundary": "half",
+      "top": 64,
+      "left": 65,
+      "mean_intensity": 1.0016147837917968
+    }
+  ],
+  "float32_uniform_energy_ratio": 3.660249710083008,
+  "sequential_vs_function_max_field_difference": 0.0,
+  "legacy_full_ASM_energy_ratios": {
+    "uniform_zero_phase": 0.9761136770248413,
+    "uniform_random_phase": 0.6646695733070374,
+    "fixed": 0.9146861086621169,
+    "random": 0.8942911904035523
+  },
+  "shared_512_grid_no_bandlimit_relative_field_error": 1.04806092420443e-11
+}

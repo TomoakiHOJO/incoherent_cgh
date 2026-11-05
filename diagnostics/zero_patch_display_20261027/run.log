@@ -1,0 +1,60 @@
+Matplotlib is building the font cache; this may take a moment.
+initial full-field loss = 10.503933
+step    0, patch loss = 0.250623, amplitude = 0.951229
+step   99, patch loss = 0.038653, full loss = 1.039247, amplitude = 0.662854
+step  100, patch loss = 0.029043, amplitude = 0.671930
+step  199, patch loss = 0.024078, full loss = 1.771523, amplitude = 0.751695
+step  200, patch loss = 0.014593, amplitude = 0.756868
+step  299, patch loss = 0.029786, full loss = 1.357753, amplitude = 0.723341
+step  300, patch loss = 0.005858, amplitude = 0.720740
+step  399, patch loss = 0.081647, full loss = 0.303351, amplitude = 0.585959
+step  400, patch loss = 0.052184, amplitude = 0.588497
+step  499, patch loss = 0.042876, full loss = 0.704604, amplitude = 0.673196
+step  500, patch loss = 0.016827, amplitude = 0.668867
+step  599, patch loss = 0.015891, full loss = 1.211740, amplitude = 0.742893
+step  600, patch loss = 0.005317, amplitude = 0.744630
+step  699, patch loss = 0.013350, full loss = 0.888085, amplitude = 0.707103
+step  700, patch loss = 0.006375, amplitude = 0.707783
+step  799, patch loss = 0.011704, full loss = 0.885724, amplitude = 0.713213
+step  800, patch loss = 0.026762, amplitude = 0.716574
+step  899, patch loss = 0.013202, full loss = 0.708325, amplitude = 0.688536
+step  900, patch loss = 0.016192, amplitude = 0.686819
+step  999, patch loss = 0.012099, full loss = 1.116389, amplitude = 0.745003
+step 1000, patch loss = 0.007339, amplitude = 0.746657
+step 1099, patch loss = 0.037516, full loss = 0.732240, amplitude = 0.702917
+step 1100, patch loss = 0.017534, amplitude = 0.704477
+step 1199, patch loss = 0.005061, full loss = 1.046456, amplitude = 0.742611
+step 1200, patch loss = 0.007198, amplitude = 0.740330
+step 1299, patch loss = 0.006589, full loss = 0.913452, amplitude = 0.728117
+step 1300, patch loss = 0.039558, amplitude = 0.728256
+step 1399, patch loss = 0.003482, full loss = 1.087456, amplitude = 0.748123
+step 1400, patch loss = 0.013366, amplitude = 0.748520
+step 1499, patch loss = 0.004050, full loss = 1.095596, amplitude = 0.748053
+step 1500, patch loss = 0.006677, amplitude = 0.748138
+step 1599, patch loss = 0.002840, full loss = 1.113486, amplitude = 0.748991
+step 1600, patch loss = 0.007182, amplitude = 0.749038
+step 1699, patch loss = 0.008277, full loss = 1.060376, amplitude = 0.743310
+step 1700, patch loss = 0.005668, amplitude = 0.743870
+step 1799, patch loss = 0.002814, full loss = 0.968481, amplitude = 0.734768
+step 1800, patch loss = 0.011031, amplitude = 0.735405
+step 1899, patch loss = 0.008069, full loss = 1.097549, amplitude = 0.748403
+step 1900, patch loss = 0.005280, amplitude = 0.748282
+step 1999, patch loss = 0.022804, full loss = 1.056169, amplitude = 0.744365
+
+=== Reconstruction Quality ===
+Final amplitude: 0.744365
+Final full-field loss: 1.056169
+MSE  : 1.0561689
+PSNR : -0.23733369 dB
+SSIM : 0.13700645
+Saved results to: /Users/hojo_tomoaki/Documents/20264A/堀崎研/incoherent_cgh/diagnostics/zero_patch_display_20261027/optimization
+{'output_grid_offset': [0, 0], 'energy_over_input': 2.6986183701317947, 'mse_to_target': 1.0561689138412476, 'field_error_to_full': 0.8391630053520203}
+{'output_grid_offset': [1, 1], 'energy_over_input': 0.986765140134285, 'mse_to_target': 0.06119471415877342, 'field_error_to_full': 0.31163114309310913}
+{'output_grid_offset': [32, 32], 'energy_over_input': 0.8964201441387364, 'mse_to_target': 0.03130665048956871, 'field_error_to_full': 0.0707346722483635}
+{'origin': [64, 64], 'direct_mse_to_target': 2.492297649383545, 'full_crop_mse_to_target': 0.0035786419175565243, 'grid_crop_mse_to_target': 2.492297649383545, 'direct_field_error_to_full_crop': 0.9486416578292847, 'direct_field_error_to_grid_crop': 0.0}
+{'origin': [65, 65], 'direct_mse_to_target': 0.015050590969622135, 'full_crop_mse_to_target': 0.0034947870299220085, 'grid_crop_mse_to_target': 2.4923760890960693, 'direct_field_error_to_full_crop': 0.14166641235351562, 'direct_field_error_to_grid_crop': 0.5216426849365234}
+{'origin': [96, 96], 'direct_mse_to_target': 0.004072924144566059, 'full_crop_mse_to_target': 0.0019379036966711283, 'grid_crop_mse_to_target': 2.545503616333008, 'direct_field_error_to_full_crop': 0.07774121314287186, 'direct_field_error_to_grid_crop': 0.5526103973388672}
+{'origin': [1, 1], 'direct_mse_to_target': 0.26915401220321655, 'full_crop_mse_to_target': 0.06690604984760284, 'grid_crop_mse_to_target': 0.29625529050827026, 'direct_field_error_to_full_crop': 0.6938474178314209, 'direct_field_error_to_grid_crop': 0.08064951747655869}
+{'origin': [63, 63], 'direct_mse_to_target': 0.013273644261062145, 'full_crop_mse_to_target': 0.0036024972796440125, 'grid_crop_mse_to_target': 2.470700740814209, 'direct_field_error_to_full_crop': 0.14117969572544098, 'direct_field_error_to_grid_crop': 0.4858701229095459}
+{'origin': [64, 65], 'direct_mse_to_target': 0.2866736948490143, 'full_crop_mse_to_target': 0.0035384767688810825, 'grid_crop_mse_to_target': 2.5017943382263184, 'direct_field_error_to_full_crop': 0.4289124608039856, 'direct_field_error_to_grid_crop': 0.29235947132110596}
+Full ASM: {'energy_over_input': 0.8942914111105912, 'mse_to_target': 0.029817642644047737} Sampling: {'iterations': 2000, 'both_origins_grid_aligned_count': 0, 'aligned_origin_probability': 0.00042954173266396414}

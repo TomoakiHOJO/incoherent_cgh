@@ -1,0 +1,441 @@
+
+--- PDF PAGE 1 ---
+Shifted Fresnel diffraction for
+computational holography
+Richard P. Muffoletto,1∗ John M. Tyler,1 and Joel E. Tohline2
+1Department of Computer Science, Louisiana State University, Baton Rouge, Louisiana 70803
+2Department of Physics and Astronomy, and Center for Computation & Technology,
+Louisiana State University, Baton Rouge, Louisiana 70803
+∗Corresponding author: richard.muffoletto@gmail.com
+Abstract: Fourier-based approaches to calculate the Fresnel diffraction of
+light provide one of the most efficient algorithms for holographic computa-
+tions because this permits the use of the fast Fourier transform (FFT). This
+research overcomes the limitations on sampling imposed by Fourier-based
+algorithms by the development of a fast shifted Fresnel transform. This fast
+shifted Fresnel transform is used to develop a tiling approach to hologram
+construction and reconstruction, which computes the Fresnel propagation
+of light between parallel planes having different resolutions.
+© 2007 Optical Society of America
+OCIS codes: (090.1760) Computer holography; (050.1940) Diffraction
+References and links
+1. J. Ludman, H. J. Caulfield, and J. Riccobono, Holography for the New Millennium (Springer-Verlag, 2002).
+2. K. Matsushima and M. Takai, “Recurrence formulas for fast creation of synthetic three-dimensional holograms,”
+Appl. Opt. 39, 6587–6594 (2000).
+3. T. Ito and T. Shimobaba, “One-unit system for electroholography by use of a special-purpose computational chip
+with a high-resolution liquid-crystal display toward a three-dimensional television,” Opt. Express 12, 1788–1793
+(2004).
+4. M. L. Huebschman, B. Munjuluri, J. Hunt, and H. R. Garner, “Holographic video display using digital micromir-
+rors,” in Proc. SPIE Vol. 5742, Emerging Liquid Crystal Technologies, L.-C. Chien, ed., pp. 1–14 (2005).
+5. O. Nishikawa, T. Okada, H. Yoshikawa, K. Sato, and T. Honda, “High-Speed Holographic-Stereogram Calcu-
+lation Method Using 2D FFT,” in Proc. SPIE Vol. 3010, Diffractive and Holographic Device Technologies and
+Applications IV, I. Cindrich and S. H. Lee, eds., pp. 49–57 (1997).
+6. D. Abookasis and J. Rosen, “Computer-generated holograms of three-dimensional objects synthesized from their
+multiple angular viewpoints,” J. Opt. Soc. Am. A 20, 1537–1545 (2003).
+7. J. Garcia, D. Mas, and R. G. Dorsch, “Fractional-Fourier-transform calculation through the fast-Fourier-
+transform algorithm,” Appl. Opt. 35, 7013–7018 (1996).
+8. M. Lucente, “Diffraction-Specific Fringe Computation for Electro-Holography,” Ph.D. thesis, Massachusetts In-
+stitute of Technology (1994).
+9. M. Lucente, “Holographic bandwidth compression using spatial subsampling,” Opt. Eng. 35, 1529–1537 (1996).
+10. D. Mas, J. Garcia, C. Ferreira, L. M. Bernardo, and F. Marinho, “Fast algorithms for free-space diffraction
+patterns calculation,” Opt. Commun. 164, 233–245 (1999).
+11. L. Onural and H. Ozaktas, “Signal processing issues in diffraction and holographic 3DTV,” in Proc. EURASIP
+13th European Signal Processing Conference (2005).
+12. D. H. Bailey and P. N. Swarztrauber, “The Fractional Fourier Transform and Applications,” SIAM Review 33,
+389–404 (1991).
+13. G. B. Esmer and L. Onural, “Simulation of scalar optical diffraction between arbitrarily oriented planes,” in First
+International Symposium on Control, Communications and Signal Processing, pp. 225–228 (2004).
+14. K. Matsushima, H. Schimmel, and F. Wyrowski, “New Creation Algorithm for Digitally Synthesized Holograms
+in Surface Model by Diffraction from Tilted Planes,” in Proc. SPIE Vol. 4659, Practical Holography XVI and
+Holographic Materials VIII, S. A. Benton, S. H. Stevenson, and T. J. Trout, eds., pp. 53–60 (2002).
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5631
+--- PDF PAGE 2 ---
+15. K. Matsushima and A. Kondoh, “Wave optical algorithm for creating digitally synthetic holograms of three-
+dimensional surface objects,” in Proc. SPIE Vol. 5005, Practical Holography XVII and Holographic Materials
+IX, T. H. Jeong and S. H. Stevenson, eds., pp. 190–197 (2003).
+16. D. Leseberg and C. Frere, “Computer-generated holograms of 3-D objects composed of tilted planar segments,”
+Appl. Opt. 27, 3020–3024 (1988).
+17. S. De Nicola, A. Finizio, G. Pierattini, P. Ferraro, and D. Alfieri, “Angular spectrum method with correction of
+anamorphism for numerical reconstruction of digital holograms on tilted planes,” Opt. Express 13, 9935–9940
+(2005).
+1. Introduction
+Optical holography can produce very realistic virtual images due to its capability to properly
+convey the depth cues that we use to interpret three-dimensional objects. Computational holog-
+raphy is the use of digital representations plus computational methods to carry out the holo-
+graphic operations of construction and reconstruction; modeling the propagation of complex-
+valued wavefronts through three-dimensional space [1]. The large computational requirements
+of holographic simulations prohibit present-day existence of real-time holographic displays
+comparable in size to traditional two-dimensional displays.
+Various approaches to computational hologram construction have been researched, of which
+the most prominant are interference-based [2, 3, 4], Fourier-based [5, 6, 7], and diffraction-
+specific [8, 9] hologram computation. This research addresses the Fourier-based approach.
+Fourier-based hologram computation is built around the fast Fourier transform (FFT), which
+provides efficient computational algorithms. The disadvantages of traditional Fourier tech-
+niques are that the sampling rates are fixed and that the sampled points of the hologram and
+object must both be centered along the axis of propagation [10, 11]. This research develops a
+fast computational method to construct and reconstruct holograms with arbitrary sampling rates
+and with a spatial shift away from the axis of propagation.
+Section 2 gives an overview of the traditional discretization used in computing Fresnel dif-
+fraction. Section 3 introduces and derives a new form of the Fresnel diffraction integral that
+solves a problem with traditional Fourier-based hologram computation by allowing for an arbi-
+trary spatial shift of the wavefront. We introduce and discuss the concept of tiling in Section 4,
+which allows for propagation of discrete wavefronts between sampled planes having different
+resolutions. In Section 5 we give a demonstration of our techniques, and in Section 6 we give
+an overview of our results and possible future enhancements.
+2. Traditional discrete Fresnel diffraction
+Traditional approaches that discretize the Fresnel diffraction integral to obtain a fast algorithm
+restrict the sampled points to be centered about the axis of propagation and constrain the sam-
+pling rates involved. The traditional discretization of the Fresnel diffraction integral begins with
+the following form of continuous Fresnel diffraction [10]:
+∞
+Ψd (x) = (iλd)−1 exp(i2πd/λ) exp iπx2/λd
+ψ(x′) exp iπx′2/λd exp−i2x′xπ/λd dx′
+−∞
+, (1)
+where Ψd(x) represents the Fresnel diffraction pattern produced at a distance d by a one-
+dimensional object that is illuminated by a monochromatic plane wave of wavelength λ and
+amplitude ψ(x′). Extension of this relation to produce the Fresnel pattern of two-dimensional
+planar objects is straightforward, as is illustrated in Section 3. Let N be the sampled resolu-
+tion in each domain, and let the sampling pitches be Δx and Δx′ in the x and x′ directions,
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5632
+--- PDF PAGE 3 ---
+respectively. The sampled Fresnel transform becomes:
+Ud(m) ≡ Ψd(mΔx) = (iλd)−1 exp(ikd) exp iπ(mΔx)2/λd
+∑
+p
+ψ(pΔx
+′) exp iπ(pΔx
+′)2/λd exp−i2πpΔx
+′
+mΔx/λd , (2)
+where the integer indices m and p both range from−N/2− 1 to N/2. If we impose the condition
+ΔxΔx′/λd= 1/N (3)
+then Eq. (2) can be written as
+Ud(m) = (iλd)−1 exp(ikd) exp iπ(mΔx)2/λd
+∑
+p
+ψ(pΔx′) exp iπ(pΔx′)2/λd exp(−i2πpm/N), (4)
+which has the structure of a one-dimensional, discrete Fourier transform,
+G(m) = ∑
+g(p) exp(−i2πpm/N). (5)
+p
+The discrete function Ud(m) can be calculated by first taking the product of the input sampled
+function ψ(pΔx′) and the exponential function that is inside the braces under the summation,
+followed by an evaluation of the discrete Fourier transform of the one-dimensional array [ef-
+fectively, g(p)] that results from this product, and finally multiplication by the leading terms
+outside the summation in Eq. (4).
+The rather stringent condition imposed by Eq. (3) is traditionally made so that the sampled
+Fresnel transform can be computed using an FFT. However, a versatile method for generating
+discrete holographic images must allow for an independent selection of the various parameters
+that appear in Eq. (3), for example, an independent specification of the sampling pitches Δx and
+Δx′ and the sampled resolution N. Hence, it will be necessary to violate the condition imposed
+by Eq. (3) and simultaneously abandon the traditional Fourier-based approach to determining
+Ud(m).
+3. Fresnel diffraction between shifted parallel planes
+The techniques developed in this section overcome the limitations of traditional Fourier-based
+holography by allowing for arbitrary spatial separation from the axis of propagation and arbi-
+trary pitch values, while also permitting an efficient computational algorithm.
+We begin by defining a finite rectangular cartesian grid in the x-y and x ′
+-y′ planes. Fig. 1
+illustrates the geometric setup described. The x′
+-y′ plane is simply a shift of the x-y plane by a
+distance of d in the z direction. The x-y grid has one corner located at (x 0, y0), with a resolution
+of M × N, and has x and y pitch values of Δx and Δy, respectively. The x ′
+-y′ grid is defined
+similarly, having one corner located at (x′
+0, y′
+0), with a resolution of P × Q, and has x′ and y′
+pitch values of Δx′ and Δy′, respectively. The coordinates of the set of indexed points for these
+two grids are determined by the following formulas:
+xm = x0 + mΔx yn = y0 + nΔy x′
+p
+y′
+q
+= x′
+0 + pΔx′ (6)
+= y′
+0 + qΔy′
+, (7)
+where m, n, p, and q are integer indices with the following bounds:
+0 ≤ m ≤ M− 1 0 ≤ n ≤ N− 1 0 ≤ p ≤ P− 1 0 ≤ q ≤ Q− 1. (8)
+(9)
+#80392 - $15.00 USD Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+(C) 2007 OSA 30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5633
+--- PDF PAGE 4 ---
+y
+Δx
+Δx′
+Δy Δy′
+y′
+x
+(x0, y0) (x′
+0, y′
+0)
+d
+x′
+z = z′
+Fig. 1. Shifted Fresnel diffraction geometry.
+Using the discrete functions Ud(m, n) and u(p, q) to represent the complex amplitude of the
+target and source wavefronts at these discrete coordinate locations, that is, defining
+Ud(m, n) ≡ Ψd(x0 + mΔx, y0 + nΔy) (10)
+u(p, q) ≡ ψ(x′
+0 + pΔx′
+, y′
+0 + qΔy′), (11)
+the two-dimensional analog of Eq. (2) yields the desired discrete shifted Fresnel transform,
+explicitly:
+Ud(m, n) = (iλd)−1 exp(ikd) exp iπ(x2
+m + y2
+n)/λd
+P−1
+Q−1
+∑
+∑
+p=0
+q=0
+u(p, q) exp iπ(x′2
+p + y′2
+q )/λd exp−i2π(x′
+pxm + y′
+qyn)/λd (12)
+= (iλd)−1 exp(ikd) exp iπ x2
+m + y2
+n /λd exp−i2π x′
+0mΔx + y′
+0nΔy /λd
+P−1
+Q−1
+×
+∑
+∑
+p=0
+q=0
+u(p, q) exp iπ x′2
+p + y′2
+q /λd exp−i2π x′
+px0 + y′
+qy0 /λd
+× exp−i2π Δx′Δx pm + Δy′Δyqn /λd. (13)
+We note that if the number of image elements in the target plane matches the number in the
+source plane (i.e., if M= P and N= Q) this expression has the structure of a two-dimensional,
+scaled discrete Fourier transform, explicitly,
+H(m, n) = ∑
+∑
+h(p, q) exp[−i2π(spm− tqn)], (14)
+p
+q
+where, in our particular case, the scale parameters are s = (ΔxΔx′/λd) and t = (ΔyΔy′/λd).
+Note also that choosing the scale parameters s = 1/P= 1/M and t = 1/Q= 1/N results in the
+traditional Fourier transform, but we do not want to impose these stringent constraints here.
+#80392 - $15.00 USD Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+(C) 2007 OSA 30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5634
+--- PDF PAGE 5 ---
+The technique that has been used to evaluate our scaled Fourier transform is based on the one
+developed by Bailey and Swarztrauber [12]. (We will not use their terminology of a “fractional”
+Fourier transform to avoid confusion with a different but more widely used definition of a
+fractional Fourier transform.) They noted that since (k− j) 2 = j2 + k2
+− 2 jk, a one-dimensional
+scaled discrete Fourier transform can be rewritten as,
+H(k) = ∑
+h( j) exp(−i2πs jk) = ∑
+h( j) exp{−iπs[ j2 + k2
+j
+j
+− (k− j)2]}
+= exp(−iπsk2) ∑
+h( j) exp(−iπs j2) exp[iπs(k− j)2]
+j
+= exp(−iπsk2) ∑
+χ( j)ζ(k− j), (15)
+j
+where,
+χ( j) ≡ h( j) exp(−iπs j2), ζ(k− j) ≡ exp[iπs(k− j)2]. (16)
+(17)
+Bailey and Swarztrauber [12] then pointed out that the final summation in Eq. (15) is in the
+form of a convolution. A discrete convolution can be computed by first restructuring the data
+into a circular convolution, which doubles the required storage space in each dimension, and
+then by applying the Convolution Theorem, which results in a computational cost proportional
+to three FFTs. This process is discussed in more detail in [12]. Given that the complexity of a
+two-dimensional FFT is O(N2 log2 N), then the complexity of a two-dimensional scaled FFT
+by the method discussed here is
+O(3(2N)2 log2(2N)) = O(12N2(log2 2 + log2 N)) = O(12N2 log2 N) = O(N2 log2 N). (18)
+Note that the traditional Fresnel discretization stated in Eq. (2) can also make use of the fast
+scaled Fourier transform in order to avoid the restriction stated in Eq. (3). The derivation given
+above for shifted Fresnel diffraction was pursued to allow for arbitrary pitch values as well as
+a shift away from the axis of propagation.
+The major restriction imposed by the fast shifted Fresnel transform, as presented, is that
+the number of discrete elements in the target image Ud(m, n) must be equal to the number of
+discrete elements in the source image u(p, q), that is, M= P and N= Q. This restriction will
+be overcome in the following section where we develop a tiling algorithm to handle source and
+target wavefronts with different size image arrays.
+4. Rectangular tiling
+The shifted Fresnel formula developed in Section 3 will be utilized in a technique we refer to
+as rectangular holographic tiling, or simply, rectangular tiling. This development is motivated
+by the fact that the imaging volume requires much less spatial resolution than the holographic
+fringe pattern. Human acuity is limited to approximately 0.175mm [8], meaning that two points
+of light closer than 0.175mm appear as one. Contrast this with holographic fringe patterns,
+which typically require spatial resolutions on the order of a micron. Thus, given a hologram and
+an imaging volume of roughly the same lateral size, the hologram will require a much higher
+spatial resolution. Thus fast numerical techniques allowing for the calculation of a diffraction
+pattern between vastly different spatial resolutions is needed.
+Here we define rectangular tiling as the subdivision of a finite rectangular planar surface into
+smaller, possibly overlapping, rectangular planar surfaces referred to as tiles. These tiles form
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5635
+--- PDF PAGE 6 ---
+a set, and together their union covers the original planar surface. This restriction to rectangular
+tiling enables the use of the fast algorithm developed in Section 3. Our tiling construct allows
+for different resolutions for the imaging volume and the hologram, in either the construction or
+reconstruction of holograms. We begin with a source plane on which the values of a complex
+wavefront are known, and a target plane where we will calculate the values of the propagated
+wavefront. For hologram construction, the source plane is in the imaging volume and the target
+plane is the hologram; and vice versa for hologram reconstruction. As before, let u(p, q) be the
+discrete representation of the complex-valued wavefront ψ(x ′
+, y′) at the source plane, and let
+Ud(m, n) be the discrete representation of the complex-valued wavefront Ψ(x, y) at the target
+plane. If u and Ud have the same array dimensions in both x and y— i.e., if M= P and N= Q—
+then the computation makes direct use of the fast discrete shifted Fresnel transform (Eq. (12)).
+Otherwise, we will consider two cases: when M > P and N > Q; or when M < P and N < Q.
+In the first case, when the source wavefront ψ(x′
+, y′) is sampled at a lower resolution than
+the target wavefront Ψ(x, y), we create a tiling of Ud such that each tile has the same array
+dimensions as that of u, as illustrated in Fig. 2. Then we sequentially compute the propagated
+wavefront of ψ for each tile. Since each tile has the same resolution as ψ, the fast shifted Fresnel
+transform may be used. In the second case, when the target wavefront Ψ(x, y) is sampled at
+a lower resolution than the source wavefront ψ(x′
+, y′), we use the superposition principle of
+light. We create a tiling of u such that each tile has the same array dimensions as that of Ud, as
+illustrated in Fig. 3. The wavefront Ψ is then determined from the linear superposition of the
+propagated wavefront of each tile of ψ.
+Ψ(x, y)
+ψ(x′
+, y′)
+Fig. 2. Lower resolution source wavefront for holographic tiling.
+Let us look at the complexity of the tiling algorithm in the first case just discussed. For
+simplicity, assume ψ has a resolution of Q × Q and Ψ has a resolution of N × N, such that
+2KQ= N for some non-negative integer K. The number of tiles generated to cover Ψ is (2 K)2
+and the complexity to transform each tile is O(Q2 log2 Q). Therefore the total complexity is:
+(2K )2 Q2 log2 Q = (2K)2 N
+2K
+2
+log2
+N
+2K
+= N2(log2 N− K). (19)
+#80392 - $15.00 USD Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+(C) 2007 OSA 30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5636
+--- PDF PAGE 7 ---
+Ψ(x, y)
+ψ(x′
+, y′)
+Fig. 3. Lower resolution target wavefront for holographic tiling.
+Without tiling, we would only be able to utilize the fast scaled Fourier transform if the array
+with the smaller dimensions, u, were enlarged to the dimensions of Ud and padded with zeros,
+in which case, as illustrated, the computational costs would have been O(N 2 log2 N). Hence we
+see that tiling reduces the computational costs.
+The complexity of the tiling algorithm in the second case is derived similarly, except that
+the cost of the linear superpositioning is considered. Now assume that ψ has a resolution of
+N × N and Ψ has a resolution of Q × Q, such that 2KQ= N for some non-negative integer K.
+The number of tiles generated to cover ψ is (2K)2, the complexity to transform each tile is
+O(Q2 log2 Q), and the complexity of adding each tile’s contribution to the final wavefront at Ψ
+is O(Q2). Therefore the total complexity is:
+(2K )2 (Q2 log2 Q + Q2) = (2K)2 N
+2K
+2
+log2
+N
+2K + 1= N2 (log2 N− K + 1). (20)
+In considering holograms computed from multiple sources, as demonstrated in Section 5, the
+complexity increases linearly with the number of source wavefronts owing to the linear super-
+positioning property of holography.
+5. Demonstration
+In traditional Fourier-based hologram calculations, the digital arrays representing the discrete
+source and target wavefronts must have the same dimensions (i.e., the two wavefronts must be
+sampled at the same resolution) and they must both be centered along the axis of propagation.
+The demonstration that we present here essentially simulates on-axis holography, but with the
+computation of a hologram from three source images located at different depths, two of which
+are offset from the axis of propagation. The three two-dimensional source images that we have
+chosen to use (see Fig. 4) each have a sampling resolution of 256 × 256 and a size of 4 mm ×
+4 mm; hence, as itemized in Table 1, they each have a pitch of Δx ′
+= Δy′
+= 15.6 μm. In terms
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5637
+--- PDF PAGE 8 ---
+of the Cartesian coordinates (x′
+0, y′
+0, d) defined in Fig. 1, Image A was located at (−2 mm,
+2 mm, 50 cm), Image B was located at (0 mm, 0 mm, 52 cm), and Image C was located at
+(2 mm,−2 mm, 54 cm). A single hologram was calculated using a sampling resolution of
+1024 × 1024 with a pitch Δx = Δy= 8 μm. This hologram, shown in Fig. 5, was computed
+as the superposition of the holographic fringe pattern that was produced by each of the three
+source images. The computation from each source image applied the tiling algorithm previously
+discussed, which in turn utilized the shifted Fresnel diffraction formula.
+Table 1. Properties of images for tiling demonstration (λ= 633 nm; Δx = Δy= 8 μm).
+Image d (m) x′
+0 (mm) y′
+0 (mm) P Q Δx′(μm) Δy′(μm) s = t
+A 0.50 - 2.0 2.0 256 256 15.6 15.6 3.94 × 10−4
+B 0.52 0.0 0.0 256 256 15.6 15.6 3.79 × 10−4
+C 0.54 2.0 -2.0 256 256 15.6 15.6 3.65 × 10−4
+Fig. 4. Source images used for demonstration having various depths.
+Three simulated reconstructions were carried out, each at a depth d of one of the original
+source images. The three reconstructed images are shown in Figures 6, 7, and 8. In each recon-
+struction, the proper image is in focus, located in the proper location and orientation, and the
+other two images are properly seen as out of focus. These reconstructions were also computed
+using the tiling algorithm and the fast shifted Fresnel transform.
+A second demonstration was carried out to show the reduction of computational time of the
+tiling algorithm when compared to traditional techniques. Each source image was embedded in
+a 1024 × 1024 image in order to match the sampled resolution of the hologram, thus allowing
+computation of the hologram without use of the tiling algorithm. Both demonstrations were im-
+plemented using Java, executed on an Intel Dothan PC under Linux, representing a prototype
+implementation. The average computational time was 68 seconds for the first demonstration
+and 102 seconds for the second demonstration, representing an approximate decrease in com-
+putational time of 33 percent for the tiling algorithm. The hologram and reconstructions from
+the second demonstration, while not shown, were visually identical to those of the first demon-
+stration.
+Optical reconstruction of the demonstration holograms presented here was not available to us
+at the time of publication. However, reconstruction of earlier demonstration holograms which
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5638
+--- PDF PAGE 9 ---
+Fig. 5. Hologram computed. Fig. 6. Reconstruction of image A.
+Fig. 7. Reconstruction of image B. Fig. 8. Reconstruction of image C.
+utilized both the shifted Fresnel diffraction and tiling algorithms has been carried out. These
+earlier holograms were optically reconstructed with help from a group at the University of
+Texas Southwestern Medical Center at Dallas[4]. The holographic display device used by this
+group consisted of a 17 μm pitch Texas Instruments digital micromirror device and a 633 nm
+laser. We are therefore confident that if the computed hologram shown here in Fig. 5 were
+projected through such a device, its optical reconstruction would match well with the computed
+reconstructions shown here in Figures 6-8.
+6. Conclusion
+In this investigation, a discrete shifted Fresnel transform has been derived (Section 3) to over-
+come disadvantages of traditional Fourier-based computational holography techniques, namely
+that the sampling rates are fixed and the sampled points of the hologram and object must both
+be centered along the axis of propagation. This shifted Fresnel transform permits computation
+of Fresnel diffraction between two parallel planar surfaces. An efficient implementation, the
+fast shifted Fresnel transform, has been developed that utilizes a fast scaled Fourier transform
+for computation. To compute Fresnel diffraction between planar surfaces with different sam-
+pling resolutions, a tiling algorithm has been developed that uses the shifted Fresnel transform
+(Section 4).
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5639
+--- PDF PAGE 10 ---
+The fast discrete shifted Fresnel transform developed in this research has complex-
+ity O(N log2 N) for one-dimensional applications and complexity O(N 2 log2 N) for two-
+dimensional applications. This is more efficient than a “brute-force” approach that results in
+complexity, respectively, of O(N2) or O(N4). The fast calculation of our shifted Fresnel trans-
+form has relied on the computation of a scaled Fourier transform, which in turn has relied
+on applying the Convolution Theorem and computing three Fourier transforms. The computa-
+tional time could be reduced even further if an alternative method of computing a scaled Fourier
+transform were found that required fewer than three executions of the FFT.
+In the development of the fast shifted Fresnel transform, we have assumed that the source
+and target wavefronts were defined on parallel planes. But we have demonstrated that three-
+dimensional structure can be built through the superposition of holographic images that are
+computed from parallel planes at different depths. It would be beneficial to extend the formu-
+lations in this research to arbitrarily tilted finite rectangular planes as well as other geometric
+primitives, for example, cylinders or spheres. There has been much research in diffraction from
+tilted planes, and the interested reader may see [13, 14, 15, 16, 17].
+#80392 - $15.00 USD (C) 2007 OSA Received 23 Feb 2007; revised 17 Apr 2007; accepted 20 Apr 2007; published 25 Apr 2007
+30 Apr 2007 / Vol. 15, No. 9 / OPTICS EXPRESS 5640
