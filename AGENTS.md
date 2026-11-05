@@ -1,6 +1,6 @@
 # Instructions for Coding Agents
 
-Read PROJECT_CONTEXT.md before making substantial changes.
+Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex session and before making substantial changes.
 
 ## Development rules
 
@@ -11,9 +11,9 @@ Read PROJECT_CONTEXT.md before making substantial changes.
 5. Avoid modifying unrelated experiments.
 6. Preserve numerical correctness and physical consistency.
 7. Run appropriate tests after code changes.
-8. Do not overwrite important experiment results without permission.
+8. Do not overwrite existing experiment results without permission.
 9. Do not commit large output files, caches, or virtual environments.
-10. Record experiment parameters and relevant software versions.
+10. Record experiment conditions, random seeds (or mark them as not applicable), Git commit ID, execution environment, and relevant software versions.
 
 ## Numerical experiments
 
@@ -23,6 +23,13 @@ Read PROJECT_CONTEXT.md before making substantial changes.
 - Distinguish numerical approximation errors from physical effects.
 - Report failures and limitations explicitly.
 - Never invent missing experimental results.
+
+## Experiment execution
+
+- Run computations locally inside WSL2 at /home/tomoaki/research/incoherent_cgh.
+- Use the project Python interpreter: .venv/bin/python.
+- GPU: NVIDIA GeForce RTX 3070 Ti (8 GB VRAM).
+- Keep computation and temporary results outside cloud-synced folders; do not compute directly on Google Drive.
 
 ## GPU computation
 
@@ -35,12 +42,15 @@ Read PROJECT_CONTEXT.md before making substantial changes.
 ## Results and presentations
 
 When preparing research slides:
+
+- Use English for laboratory presentation slides unless otherwise specified.
 - Clearly distinguish Level 1 and Level 2 information.
 - Keep items at the same level conceptually parallel.
-- Avoid Level 3 unless necessary.
+- Do not use Level 3 as a general rule.
 - Prioritize scientific accuracy over visual decoration.
 - Label figures, experimental conditions, and comparisons.
-- Do not claim results that were not measured.
+- Clearly distinguish experimental conditions, results, and discussion.
+- Do not claim results that were not actually obtained or fill missing results with speculation.
 
 ## Git workflow
 
@@ -53,5 +63,12 @@ When preparing research slides:
 
 - Source code is managed with GitHub.
 - Research data and deliverables are managed with Google Drive.
-- Keep local computation and temporary results outside cloud-synced folders.
-- Do not assume Google Drive upload has succeeded without verification.
+- After local computation is complete, copy only necessary deliverables to the Google Drive experiments destination specified in PROJECT_CONTEXT.md.
+- Create an independent folder for each experiment containing its date and experiment name (for example, YYYY-MM-DD_experiment-name).
+- Save result images, CSV, JSON, and PowerPoint when needed, together with the experiment metadata required above.
+- Verify that Google Drive is mounted before saving. If it is not, stop saving and report it; never create an ordinary local folder under /mnt/g as a substitute.
+- Do not claim cloud saving is complete unless synchronization completion has been verified.
+
+## Documentation maintenance
+
+- Update AGENTS.md and PROJECT_CONTEXT.md as needed when research direction or the execution environment changes.

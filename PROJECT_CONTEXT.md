@@ -84,8 +84,14 @@ Software:
 - CUDA-capable NVIDIA driver
 - PyTorch installed in project virtual environment
 
-Planned project location:
-~/research/incoherent_cgh
+WSL2 local working directory:
+/home/tomoaki/research/incoherent_cgh
+
+Python interpreter (relative to the working directory):
+.venv/bin/python
+
+Run computations locally inside WSL2, outside cloud-synced folders.
+Do not compute directly on Google Drive.
 
 GPU execution should be verified before relying on it.
 
@@ -104,6 +110,17 @@ Google Drive:
 - Experimental results
 - CSV and JSON outputs
 
+Google Drive experiments destination:
+/mnt/g/マイドライブ/堀崎研/incoherent_cgh/experiments/
+
+After completing computation locally, copy only necessary deliverables:
+- Create an independent folder containing the date and experiment name, for example YYYY-MM-DD_experiment-name.
+- Save result images, CSV, JSON, and PowerPoint when needed.
+- Include experiment conditions, random seeds (or mark them as not applicable), Git commit ID, and execution environment as described under Scientific reproducibility.
+- Verify that Google Drive is mounted before saving. If it is not, stop saving and report it. Never create an ordinary local folder under /mnt/g as a substitute.
+- If synchronization completion cannot be verified, report that limitation and do not claim cloud saving is complete.
+- Do not overwrite existing experiment results without permission.
+
 Do not commit large generated files or virtual environments to Git.
 
 ## Intended workflow
@@ -117,12 +134,21 @@ Do not commit large generated files or virtual environments to Git.
 7. Save selected deliverables to Google Drive.
 8. Review results from Mac or smartphone.
 
+## Research presentations
+
+- Use English for laboratory presentation slides unless otherwise specified.
+- Clearly distinguish Level 1 and Level 2; keep content at the same level conceptually parallel.
+- Do not use Level 3 as a general rule.
+- Clearly distinguish experimental conditions, results, and discussion.
+- Label figures and comparisons, and prioritize scientific accuracy over visual decoration.
+- Do not fill missing results with speculation or claim results that were not actually obtained.
+
 ## Scientific reproducibility
 
 For each important experiment, record:
 - Git commit hash
 - Experiment parameters
-- Random seed, if relevant
+- Random seed, or an explicit indication that it is not applicable
 - Software versions
 - Computation environment
 - Numerical results
@@ -135,4 +161,4 @@ Never fabricate experimental results.
 This document records project context and workflow.
 It is not a substitute for reading the actual source code.
 
-Update this document as research methods and environments evolve.
+Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex session. Update these documents as needed when research direction, methods, or environments change.
