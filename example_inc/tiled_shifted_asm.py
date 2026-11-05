@@ -72,7 +72,8 @@ def parse_args(argv=None):
     p.add_argument('--seed',type=int,default=SEED)
     p.add_argument('--batch-size',type=int,default=BATCH_SIZE)
     p.add_argument('--device',choices=('cpu','cuda'),default=DEVICE)
-    p.add_argument('--difference-vmax',type=float,default=DIFFERENCE_VMAX)
+    p.add_argument('--difference-vmax',type=float,default=DIFFERENCE_VMAX,
+                   help='Symmetric +/- color limit for signed Target - Full ASM intensity')
     p.add_argument('--show',action='store_true')
     return p.parse_args(argv)
 
@@ -141,13 +142,14 @@ def save_comparison(output,args,targets,references,selected):
         method_name=method_names[getattr(args,'method_'+label.lower())]
         arrays={'target':targets[label].cpu().numpy(),'full_asm_intensity':references[label].cpu().numpy(),'selected_intensity':selected[label].cpu().numpy()}
         arrays['intensity_difference']=np.abs(arrays['selected_intensity']-arrays['full_asm_intensity'])
+        arrays['target_minus_full_asm']=arrays['target']-arrays['full_asm_intensity']
         for prefix,array in arrays.items():
             np.save(output/f'{prefix}_{label}.npy',array)
         if label=='Z1':
-            for prefix,alias in (('target','target_intensity'),('full_asm_intensity','full_asm_intensity'),('selected_intensity','shifted_intensity'),('intensity_difference','intensity_difference')):
+            for prefix,alias in (('target','target_intensity'),('full_asm_intensity','full_asm_intensity'),('selected_intensity','shifted_intensity'),('intensity_difference','intensity_difference'),('target_minus_full_asm','target_minus_full_asm')):
                 np.save(output/f'{alias}.npy',arrays[prefix])
-        for column,(prefix,title) in enumerate((('target','Target'),('full_asm_intensity','Full ASM'),('selected_intensity',method_name),('intensity_difference',f'|{method_name} - Full ASM|'))):
-            artist=axes[row,column].imshow(arrays[prefix],cmap='magma' if column==3 else 'gray',vmin=0,vmax=args.difference_vmax if column==3 else 1)
+        for column,(prefix,title) in enumerate((('target','Target'),('full_asm_intensity','Full ASM'),('selected_intensity',method_name),('target_minus_full_asm','Difference: Target - Full ASM'))):
+            artist=axes[row,column].imshow(arrays[prefix],cmap='RdBu_r' if column==3 else 'gray',vmin=-args.difference_vmax if column==3 else 0,vmax=args.difference_vmax if column==3 else 1)
             axes[row,column].set_title(f'{label}: {title}')
             axes[row,column].axis('off')
             figure.colorbar(artist,ax=axes[row,column],shrink=0.8)
@@ -183,6 +185,7 @@ def run(args):
                   methods={'Zh':args.method_zh,'Z1':args.method_z1,'Z2':args.method_z2 if args.z2 is not None else None},
                   amplitude_path=str(amplitude_path),phase_path=str(phase_path),output_dir=str(output),
                   source_config=str(source_path) if source_path else None,holograms_optimized=False,
+                  difference_display='Target - Full ASM intensity (signed, symmetric color scale)',
                   source_sha256={str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in (amplitude_path,phase_path,*paths.values())})
     (output/'run_config.json').write_text(json.dumps(config,indent=2,ensure_ascii=False,allow_nan=False))
     options=dict(size=size,wavelength=args.wavelength,pitch=args.pitch,zh=args.zh,z1=args.z1,z2=args.z2)

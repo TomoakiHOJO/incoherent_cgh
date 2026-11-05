@@ -150,6 +150,15 @@ Z1/Z2は既定でshiftedで、`--method-z1` / `--method-z2` でasm/shiftedを選
 保存先は `outputs_inc/tiled_shifted_asm/<読み込み元フォルダ名>/` です。
 `selected_intensity_Z1.npy` / `Z2.npy` が選択した方法、`full_asm_intensity_Z1.npy` / `Z2.npy` が比較基準です。
 Z1には従来の `shifted_intensity.npy` などの別名も残します（現在は選択した区間構成の結果です）。
+比較図の `Difference` は、選択したタイル伝播法によらず常に
+**Target − Full ASM再構成強度**（符号付き）を表示します。
+赤は目標強度が大きい画素、青はFull ASM再構成強度が大きい画素です。
+`--difference-vmax` は0を中心とした対称な色範囲（±値）を指定します。
+表示する配列は `target_minus_full_asm_Z1.npy` / `Z2.npy` に保存し、
+Z1には `target_minus_full_asm.npy` の別名も保存します。
+従来の `intensity_difference*.npy` は選択法とFull ASMの絶対差を保持し、
+`selected_vs_full_asm` の数値指標も引き続き伝播法同士の比較です。
+
 元ファイルのパス・SHA-256、実行条件、品質指標、差分、比較図も保存します。
 
 共通処理は `optics/incoherent.py` と `optics/incoherent_experiment.py` に置いています。
