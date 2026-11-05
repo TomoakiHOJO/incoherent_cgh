@@ -2,23 +2,24 @@
 
 Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex session and before making substantial changes.
 
+These are the default rules for research work in this repository; apply them without requiring the user to repeat them in each session.
+
 ## Development rules
 
 1. Inspect the existing code before implementing new features.
-2. Reuse functions and classes in optics/ and utils/ whenever possible.
+2. Prioritize reuse of existing functions and classes in optics/ and utils/.
 3. Put reusable optical algorithms in optics/, not in experiment scripts.
 4. Keep experiment scripts focused on configuration and execution.
 5. Avoid modifying unrelated experiments.
 6. Preserve numerical correctness and physical consistency.
 7. Run appropriate tests after code changes.
-8. Do not overwrite existing experiment results without permission.
+8. Do not overwrite existing code or experiment results without authorization. Treat a request to modify specific code as authorization for those edits; preserve unrelated code and user changes.
 9. Do not commit large output files, caches, or virtual environments.
 10. Record experiment conditions, random seeds (or mark them as not applicable), Git commit ID, execution environment, and relevant software versions.
 
 ## Numerical experiments
 
 - Prefer reproducible experiments.
-- Record random seeds where applicable.
 - Check tensor shapes, dtypes, devices, and sampling parameters.
 - Distinguish numerical approximation errors from physical effects.
 - Report failures and limitations explicitly.
@@ -47,7 +48,8 @@ Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex sessi
 
 When preparing research slides:
 
-- Use Japanese for research presentation slides unless otherwise specified.
+- Use Japanese for research presentation slides by default; use English only when explicitly requested.
+- Make slides concise, readable, and centered on figures.
 - Clearly distinguish Level 1 and Level 2 information.
 - Keep items at the same level conceptually parallel.
 - Do not use Level 3 as a general rule.
@@ -55,6 +57,7 @@ When preparing research slides:
 - Label figures, experimental conditions, and comparisons.
 - Clearly distinguish experimental conditions, results, and discussion.
 - Do not claim results that were not actually obtained or fill missing results with speculation.
+- Clearly identify past experiment results and their source; never present them as new results.
 
 ## Git workflow
 
@@ -74,11 +77,12 @@ When preparing research slides:
 
 - Source code is managed with GitHub.
 - Research data and deliverables are managed with Google Drive.
-- After local computation is complete, copy only necessary deliverables to the Google Drive experiments destination specified in PROJECT_CONTEXT.md.
+- After local computation is complete, save final figures, tables, and research materials to an experiment-specific folder at the Google Drive experiments destination specified in PROJECT_CONTEXT.md.
 - Create an independent folder for each experiment containing its date and experiment name (for example, YYYY-MM-DD_experiment-name).
 - Save result images, CSV, JSON, and PowerPoint when needed, together with the experiment metadata required above.
 - Verify that Google Drive is mounted before saving. If it is not, stop saving and report it; never create an ordinary local folder under /mnt/g as a substitute.
-- Do not claim cloud saving is complete unless synchronization completion has been verified.
+- Do not upload intermediate or temporary experiment files by default.
+- Verify Google Drive synchronization completion after copying. If completion cannot be verified, report the limitation and do not claim cloud saving is complete.
 
 ## Documentation maintenance
 

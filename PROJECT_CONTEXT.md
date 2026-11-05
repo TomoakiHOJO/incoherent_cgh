@@ -43,8 +43,10 @@ Important directories:
 - outputs/: Coherent experiment results
 - outputs_inc/: Incoherent experiment results
 
-Before implementing new functionality, inspect existing code
-and reuse appropriate functions in optics/ and utils/.
+Before experimental or development work, inspect existing research code
+and prioritize reuse of appropriate functions in optics/ and utils/.
+Do not overwrite existing code or experiment results without authorization.
+A request to modify specific code authorizes those edits; preserve unrelated code and user changes.
 
 Detailed arguments, script usage, and output-file conventions belong in
 [example_inc/README.md](example_inc/README.md). Keep this document focused on
@@ -183,6 +185,7 @@ Do not compute directly on Google Drive.
 GPU computation is available on Windows. Verify CUDA use and record the actual
 device for each run; further parallelization and memory-efficiency improvements
 remain research and implementation tasks, rather than prerequisites for GPU use.
+Use CUDA when available and appropriate for the computation; retain practical CPU fallbacks and respect the 8 GB VRAM limit.
 
 ## Synchronization strategy
 
@@ -202,12 +205,13 @@ Google Drive:
 Google Drive experiments destination on Windows WSL2:
 /mnt/g/マイドライブ/堀崎研/incoherent_cgh/experiments/
 
-After completing computation locally, copy only necessary deliverables:
+After completing computation locally, save final figures, tables, and research materials to an experiment-specific folder:
 - Create an independent folder containing the date and experiment name, for example YYYY-MM-DD_experiment-name.
 - Save result images, CSV, JSON, and PowerPoint when needed.
 - Include experiment conditions, random seeds (or mark them as not applicable), Git commit ID, and execution environment as described under Scientific reproducibility.
 - Verify that Google Drive is mounted before saving. If it is not, stop saving and report it. Never create an ordinary local folder under /mnt/g as a substitute.
-- If synchronization completion cannot be verified, report that limitation and do not claim cloud saving is complete.
+- Do not upload intermediate or temporary experiment files by default.
+- Verify Google Drive synchronization completion after copying. If completion cannot be verified, report that limitation and do not claim cloud saving is complete.
 - Do not overwrite existing experiment results without permission.
 
 Do not commit large generated files or virtual environments to Git.
@@ -220,21 +224,23 @@ Do not commit large generated files or virtual environments to Git.
 4. Use GPU acceleration where appropriate.
 5. Validate results and generate figures.
 6. Prepare presentation slides when requested.
-7. Save selected deliverables to Google Drive.
+7. Save final deliverables to the Google Drive experiment folder and verify synchronization completion.
 8. Review results from Mac or smartphone.
 
 ## Research presentations
 
-- Use Japanese for research presentation slides unless otherwise specified.
+- Use Japanese for research presentation slides by default; use English only when explicitly requested.
+- Make slides concise, readable, and centered on figures.
 - Clearly distinguish Level 1 and Level 2; keep content at the same level conceptually parallel.
 - Do not use Level 3 as a general rule.
 - Clearly distinguish experimental conditions, results, and discussion.
 - Label figures and comparisons, and prioritize scientific accuracy over visual decoration.
 - Do not fill missing results with speculation or claim results that were not actually obtained.
+- Clearly identify past experiment results and their source; never present them as new results.
 
 ## Scientific reproducibility
 
-For each important experiment, record:
+For each experiment, record:
 - Git commit hash
 - Experiment parameters
 - Random seed, or an explicit indication that it is not applicable
@@ -257,7 +263,7 @@ Never fabricate experimental results.
 
 ## Important notes
 
-This document records project context and workflow.
+This document records project context and the default research workflow. Apply these rules in future sessions without requiring the user to repeat them.
 It is not a substitute for reading the actual source code.
 
 Read both AGENTS.md and PROJECT_CONTEXT.md at the start of every new Codex session. Update these documents as needed when research direction, methods, or environments change.
