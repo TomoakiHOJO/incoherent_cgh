@@ -69,7 +69,10 @@ intensity; intensities from independent incident wavefronts are then averaged.
 The optimized variables are pixelwise amplitude a(x,y) and phase theta(x,y).
 Both holograms are shared across all incident wavefronts and active screens.
 Amplitude is not a single global scalar: after each optimizer update, values
-below 0 are clipped to 0 and values above 4 are clipped to 4.
+below 0 are clipped to 0 and values above 4 are clipped to 4 by default.
+Inverse experiments can set a different numerical upper bound with
+`--amplitude-max`; the saved `amplitude_bounds` take precedence. This changes
+the allowed input-power budget, not the physical transmittance of a device.
 
 The objective is the sum, over active screens, of the MSE between mean
 reconstructed intensity and target intensity. Each target is normalized to a
@@ -113,7 +116,7 @@ precedence over this table, script defaults, and recollections from discussion.
 | Evaluation illumination | 300 wavefronts, independent of training and reused for comparisons |
 | Random seeds | Base/initial phase 42; training 43; evaluation 44; patch sampling 45 |
 | Full ASM sampling | Zero-padding by 2 along each axis, followed by central cropping; no frequency window |
-| Tiled shifted ASM sampling | 64 x 64 tiles; zero-padding by 2 along each axis; band limit with a soft mask, transition parameter 16 frequency pixels, boundary weight 0.5, Nyquist endpoint averaging enabled |
+| Tiled shifted ASM sampling | 64 x 64 tiles; zero-padding by 2 along each axis; band limit with a soft mask, transition half-width 16 pitch units in phase-gradient coordinates (not FFT frequency bins), boundary weight 0.5 for hard masks, Nyquist endpoint averaging enabled |
 
 The training generator continues from seed 43 across iterations; it is not
 reseeded at every iteration. Evaluation resets its independent generator so

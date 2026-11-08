@@ -62,6 +62,8 @@ def add_inverse_arguments(parser, project_root):
     parser.add_argument('--shared-patch-origin', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--lr-amplitude', type=float, default=0.05)
     parser.add_argument('--lr-phase', type=float, default=0.05)
+    parser.add_argument('--amplitude-max', type=float, default=4.0,
+                        help='Numerical amplitude upper bound (default: 4)')
     parser.add_argument('--initial-amplitude', type=float, default=1.0)
     parser.add_argument('--initial-phase', choices=('random','zero'), default='random')
     parser.add_argument('--seed', type=int, default=42)
@@ -77,7 +79,7 @@ def validate_inverse_arguments(parser, args):
     for name in ('pad_factor','reference_pad_factor','steps','train_wavefronts','eval_wavefronts','train_batch_size','eval_batch_size','log_every','tile_size'):
         if getattr(args,name) < 1:
             parser.error(f'{name} must be positive')
-    for name in ('zh','z1','wavelength','pitch','lr_amplitude','lr_phase'):
+    for name in ('zh','z1','wavelength','pitch','lr_amplitude','lr_phase','amplitude_max'):
         if not math.isfinite(getattr(args,name)) or getattr(args,name) <= 0:
             parser.error(f'{name} must be positive and finite')
     if args.z2 is not None and (not math.isfinite(args.z2) or args.z2 <= 0):
@@ -86,8 +88,8 @@ def validate_inverse_arguments(parser, args):
         parser.error('--target2 requires --z2')
     if args.full_eval_interval < 0:
         parser.error('--full-eval-interval must be nonnegative')
-    if not 0 < args.initial_amplitude <= 4:
-        parser.error('--initial-amplitude must be in (0,4]')
+    if not 0 < args.initial_amplitude <= args.amplitude_max:
+        parser.error('--initial-amplitude must be positive and <= --amplitude-max')
     methods=[args.method_zh,args.method_z1]+([args.method_z2] if args.z2 is not None else [])
     if any(method != 'asm' for method in methods):
         if args.size % args.tile_size:
@@ -133,7 +135,7 @@ def inverse_run_config(args, output):
         output_dir=str(output),target=str(args.target.resolve()),
         target2=str(args.target2.resolve()) if args.target2 else None,
         model='Ps(exp(i*theta) * Ph(a*w_m)); s = Z1[,Z2]',
-        amplitude_shape=[args.size,args.size],amplitude_bounds=[0,4],
+        amplitude_shape=[args.size,args.size],amplitude_bounds=[0,args.amplitude_max],
         train_seed=args.seed+1,eval_seed=args.seed+2,patch_seed=args.seed+3,
         train_wavefronts_resampled_each_step=True,gradient_method=args.gradient_mode,
         target_normalization='max',reconstruction_normalization=None,
@@ -180,7 +182,7 @@ def save_inverse_results(output,args,target,initial,reconstructed,amplitude,phas
                 np.save(output/'full_asm_reconstructed.npy',array)
             result['full_asm_evaluation']={'metrics_vs_target':{key:json_safe_number(value) for key,value in compute_image_metrics(target_np,array).items()},'intensity_statistics':compute_intensity_statistics(array)}
         quality['screens'][label]=result
-        for column,array,title,vmax in ((0,target_np,f'{label} target',1),(1,recon_np,f'{label} reconstruction',1),(2,amplitude.detach().cpu().numpy(),'Amplitude [0,4]',4)):
+        for column,array,title,vmax in ((0,target_np,f'{label} target',1),(1,recon_np,f'{label} reconstruction',1),(2,amplitude.detach().cpu().numpy(),f'Amplitude [0,{args.amplitude_max:g}]',args.amplitude_max)):
             artist=axes[row,column].imshow(array,cmap='gray',vmin=0,vmax=vmax)
             axes[row,column].set_title(title)
             fig.colorbar(artist,ax=axes[row,column],shrink=0.82)
@@ -199,7 +201,7 @@ def save_inverse_results(output,args,target,initial,reconstructed,amplitude,phas
     axes[0].set(xlabel='Iteration (before update)',ylabel='Training objective',yscale='log')
     for key in ('amplitude_min','amplitude_mean','amplitude_max'):
         axes[1].plot([row['step'] for row in history],[row[key] for row in history],label=key)
-    axes[1].set_ylim(-0.1,4.1)
+    axes[1].set_ylim(-0.1,args.amplitude_max+0.1)
     axes[1].legend()
     fig_loss.tight_layout()
     fig_loss.savefig(output/'optimization_history.png',dpi=150)
@@ -252,7 +254,7 @@ def run_inverse(args,project_root,script_file):
             loss.backward()
         if not all(parameter.grad is not None and torch.isfinite(parameter.grad).all() for parameter in (amplitude,phase)):
             raise RuntimeError('Missing or non-finite gradient')
-        projected_step(optimizer,amplitude,phase)
+        projected_step(optimizer,amplitude,phase,amplitude_max=args.amplitude_max)
         row={'step':step,'train_mse':loss.item(),'amplitude_min':amplitude.detach().min().item(),'amplitude_mean':amplitude.detach().mean().item(),'amplitude_max':amplitude.detach().max().item()}
         for label,value in predicted.items():
             row[f'train_objective_{label}']=screen_mse_terms(value.detach(),targets[label],patches.get(label),scale=scales.get(label,1.0))[0].item()

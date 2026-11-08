@@ -1,6 +1,8 @@
 """Zh: 振幅面→位相面、Z1/Z2: 位相面→各スクリーン。"""
 from pathlib import Path
 from types import SimpleNamespace
+import math
+from numbers import Real
 import numpy as np
 import torch
 from torch import nn
@@ -110,8 +112,15 @@ def make_incoherent_model(size, wavelength, pitch, zh, z1, z2=None, *,
     return IncoherentMultiPlane(size, full(method_zh, zh), screens)
 
 
-def load_holograms(amplitude_path, phase_path, device='cpu'):
-    """同じ(N,N)の有限実数配列を読む。振幅は0〜4、値は補正しない。"""
+def _validate_amplitude_max(value):
+    if (isinstance(value, bool) or not isinstance(value, Real)
+            or not math.isfinite(value) or value <= 0):
+        raise ValueError('amplitude_max must be positive and finite')
+
+
+def load_holograms(amplitude_path, phase_path, device='cpu', *, amplitude_max=4.0):
+    """同じ(N,N)の有限実数配列を読む。指定振幅範囲を検証し、補正しない。"""
+    _validate_amplitude_max(amplitude_max)
     arrays = []
     for path in (amplitude_path, phase_path):
         array = np.load(Path(path), allow_pickle=False)
@@ -123,8 +132,8 @@ def load_holograms(amplitude_path, phase_path, device='cpu'):
     amplitude, phase = arrays
     if amplitude.shape != phase.shape:
         raise ValueError('Hologram shapes differ')
-    if np.any(amplitude < 0) or np.any(amplitude > 4):
-        raise ValueError('Amplitude hologram must be within [0, 4]')
+    if np.any(amplitude < 0) or np.any(amplitude > amplitude_max):
+        raise ValueError(f'Amplitude hologram must be within [0, {amplitude_max:g}]')
     tensors = tuple(torch.tensor(array, dtype=torch.float32, device=device) for array in arrays)
     if not all(torch.isfinite(tensor).all() for tensor in tensors):
         raise ValueError('Values cannot be represented as finite float32')
@@ -137,10 +146,12 @@ def random_wavefronts(count, size, generator, device):
     return torch.exp(1j * phase).to(device)
 
 
-def projected_step(optimizer, amplitude, phase):
+def projected_step(optimizer, amplitude, phase, *, amplitude_max=4.0):
+    """Update once and project onto the configured amplitude and phase ranges."""
+    _validate_amplitude_max(amplitude_max)
     optimizer.step()
     with torch.no_grad():
-        amplitude.clamp_(0.0, 4.0)
+        amplitude.clamp_(0.0, amplitude_max)
     wrap_phase_in_place_(phase)
 
 

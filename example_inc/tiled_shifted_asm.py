@@ -72,6 +72,8 @@ def parse_args(argv=None):
     p.add_argument('--seed',type=int,default=SEED)
     p.add_argument('--batch-size',type=int,default=BATCH_SIZE)
     p.add_argument('--device',choices=('cpu','cuda'),default=DEVICE)
+    p.add_argument('--amplitude-max',type=float,default=None,
+                   help='Amplitude upper bound; defaults to the saved optimization bound')
     p.add_argument('--difference-vmax',type=float,default=DIFFERENCE_VMAX,
                    help='Symmetric +/- color limit for signed Target - Full ASM intensity')
     p.add_argument('--show',action='store_true')
@@ -88,7 +90,8 @@ def load_settings(args):
               'wavelength':source.get('wavelength',633e-9),'pitch':source.get('pitch',10e-6),
               'wavefronts':source.get('eval_wavefronts',300),'seed':source.get('eval_seed',44),
               'reference_pad_factor':source.get('reference_pad_factor',source.get('pad_factor',2)),
-              'channel':source.get('channel','red')}
+              'channel':source.get('channel','red'),
+              'amplitude_max':source.get('amplitude_max',source.get('amplitude_bounds',[0,4])[-1])}
     for name,default in defaults.items():
         if getattr(args,name) is None:
             setattr(args,name,default)
@@ -96,7 +99,7 @@ def load_settings(args):
         args.z2=None
     if args.target2 is not None and args.z2 is None:
         raise ValueError('target2 requires Z2')
-    for name in ('zh','z1','wavelength','pitch','difference_vmax'):
+    for name in ('zh','z1','wavelength','pitch','difference_vmax','amplitude_max'):
         if not math.isfinite(getattr(args,name)) or getattr(args,name)<=0:
             raise ValueError(f'{name} must be positive and finite')
     if args.z2 is not None and (not math.isfinite(args.z2) or args.z2<=0):
@@ -168,7 +171,8 @@ def run(args):
     source,source_path=load_settings(args)
     amplitude_path=(args.amplitude_path or args.data_dir/AMPLITUDE_FILENAME).expanduser().resolve()
     phase_path=(args.phase_path or args.data_dir/PHASE_FILENAME).expanduser().resolve()
-    amplitude,phase=load_holograms(amplitude_path,phase_path,args.device)
+    amplitude,phase=load_holograms(amplitude_path,phase_path,args.device,
+                                  amplitude_max=args.amplitude_max)
     size=len(amplitude)
     active=[args.method_zh,args.method_z1]+([args.method_z2] if args.z2 is not None else [])
     if size<11 or (any(method=='shifted' for method in active) and size%args.tile_size):
