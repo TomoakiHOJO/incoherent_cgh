@@ -157,6 +157,14 @@ Z1の別名として従来の `target_intensity.npy`、`reconstructed.npy`、`in
 Zh/Z1/Z2・波長・ピッチ・評価波面数・seedは保存条件から引き継ぎ、CLIで上書きできます。
 `--single-screen` は保存条件が2面でもZ1だけを再生します。
 この比較ではZhの伝播を通常ASMに固定します。
+
+ゼロシフトの帯域制限を使うfull-window ASMは、共通クラス
+`optics.bandlimited_asm.BandLimitedAngularSpectrum` で明示的に利用できます。
+例: `BandLimitedAngularSpectrum(256, 633e-9, 0.20, 10e-6, pad_factor=2, device='cuda')`。
+既定は既存shifted ASMのsoftマスク（遷移半幅16 pitch単位）を全体のFFT窓・shift=0で計算します。
+`bandlimit=False` は同じfloat64伝達位相でのマスクなし対照です。
+CPUでは `device='cpu'` を使えます。既存CLIの手法選択と通常ASMの既定動作は変更していません。
+マスクはスペクトルを制限するため、大きなパディングとの一致を評価量ごとに確認してください。
 Z1/Z2は既定でshiftedで、`--method-z1` / `--method-z2` でasm/shiftedを選びます。
 比較図には各面で選んだ手法名（Full ASM / Tiled shifted ASM）を表示します。
 サンプリングで最適化した面は、再評価ではshiftedを指定します。

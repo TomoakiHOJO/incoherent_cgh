@@ -82,6 +82,7 @@ optimization or numerical evaluation; display limits are separate.
 ## Implemented propagation and gradient methods
 
 - Full ASM provides the conventional propagation reference.
+- `BandLimitedAngularSpectrum` in `optics/bandlimited_asm.py` provides an explicit full-window ASM with the existing shifted-ASM mask at zero shift. It inherits full-ASM padding/cropping, supports leading wavefront dimensions, and builds transfer phase in float64. The mask uses the full padded window. Its unmasked option provides a matching precision control; existing ASM defaults and experiment method selection remain unchanged. Check padding convergence and complex-field error as well as mean intensity when choosing a mask.
 - Tiled shifted ASM includes all input-to-output tile contributions. The current incoherent experiments use the version that caches transfer functions and processes tile pairs together.
 - Sequential tiled shifted ASM processes tile pairs in turn. Under matching conditions it represents the same propagation model, up to numerical differences; use it as a candidate when comparing runtime and memory.
 - Stochastic output-patch shifted ASM is implemented for inverse problems. Every selected output patch receives contributions from all input tiles; final evaluation reconstructs the full screen.
