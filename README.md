@@ -112,6 +112,23 @@ phi = torch.nn.Parameter(
 既定はFalseで、従来のrandom/fixed patchは画像内のパッチを使います。
 損失関数は `optics.image_utils.overlapping_patch_mse` です。
 
+## コヒーレント光のパッチ勾配を再計算する方法
+
+`--gradient-mode recompute` を指定すると、出力パッチへの入力タイルの寄与を
+計算グラフなしで合成し、その後に入力タイルごとの伝播を再計算して勾配を蓄積します。
+各タイルの伝達関数は都度生成します。
+
+```bash
+.venv/bin/python examples/inverseAwithtile_random_patch2.py --gradient-mode recompute
+.venv/bin/python examples/benchmark_patch_recompute_gpu.py \
+  --output outputs/patch-recompute-2048-t512 --size 2048 --tile-size 512 --updates 100
+```
+
+CUDAベンチマークは、固定格子から選ぶA方式と境界をまたぐC方式それぞれで、
+通常の自動微分、キャッシュ付き再計算、キャッシュなし再計算を同じ初期値・パッチ列で比較します。
+`--target` で入力画像を指定できます。各更新の計測値を `updates.csv` に、
+順伝播・逆伝播・Adamの平均時間とPyTorchの最大割り当てGPUメモリを `gpu_summary.json` に記録します。
+
 ## 2平面のパッチ最適化
 
 次の3つは、対応する1平面版のパッチ選択・初期値・マスク設定を引き継いだ2平面版です。

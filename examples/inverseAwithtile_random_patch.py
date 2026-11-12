@@ -30,6 +30,7 @@ from optics.image_utils import (
 )
 from optics.phase_utils import make_initial_phase, save_phase_hologram
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator
+from optics.shifted_asm_patch_recompute import RecomputedPatchMSE
 from optics.tiled_shifted_asm_sequential import (
     SequentialTiledShiftedAngularSpectrum,
 )
@@ -124,6 +125,7 @@ def optimize(
     *,
     patch_sampler: Callable[[int, int, random.Random], tuple[int, int]] | None = None,
     allow_partial: bool = False,
+    gradient_mode: str = "direct",
 ) -> tuple[
     torch.nn.Parameter,
     torch.nn.Parameter,
@@ -137,6 +139,9 @@ def optimize(
         raise ValueError("NUM_ITERS must be positive")
     if FULL_EVAL_INTERVAL <= 0:
         raise ValueError("FULL_EVAL_INTERVAL must be positive")
+    if gradient_mode not in ("direct", "recompute"):
+        raise ValueError("gradient_mode must be direct or recompute")
+    recompute = RecomputedPatchMSE(patch_propagation) if gradient_mode == "recompute" else None
     sampler = select_random_patch if patch_sampler is None else patch_sampler
 
     phi = torch.nn.Parameter(
@@ -171,20 +176,23 @@ def optimize(
         top, left = sampler(N, PATCH_SIZE, patch_generator)
         optimizer.zero_grad(set_to_none=True)
 
-        amplitude = torch.exp(log_amplitude)
-        input_field = amplitude * torch.exp(1j * phi)
-        output_patch = patch_propagation(input_field, top, left)
-        intensity_patch = output_patch.abs().square()
-        if allow_partial:
-            loss = overlapping_patch_mse(intensity_patch, target_intensity, top, left)
+        if recompute is not None:
+            loss = recompute.loss_backward(phi, log_amplitude, target_intensity, (top, left))
         else:
-            target_patch = target_intensity[
-                top:top + PATCH_SIZE,
-                left:left + PATCH_SIZE,
-            ]
-            loss = (intensity_patch - target_patch).square().mean()
+            amplitude = torch.exp(log_amplitude)
+            input_field = amplitude * torch.exp(1j * phi)
+            output_patch = patch_propagation(input_field, top, left)
+            intensity_patch = output_patch.abs().square()
+            if allow_partial:
+                loss = overlapping_patch_mse(intensity_patch, target_intensity, top, left)
+            else:
+                target_patch = target_intensity[
+                    top:top + PATCH_SIZE,
+                    left:left + PATCH_SIZE,
+                ]
+                loss = (intensity_patch - target_patch).square().mean()
 
-        loss.backward()
+            loss.backward()
         optimizer.step()
 
         current_amplitude = torch.exp(log_amplitude).item()
@@ -422,6 +430,7 @@ def main(
     patch_sampler: Callable[[int, int, random.Random], tuple[int, int]] | None = None,
     allow_partial: bool = False,
     extra_run_config: dict | None = None,
+    gradient_mode: str = "direct",
 ) -> None:
     """Create propagators, run stochastic optimization, and save results."""
     if N % TILE_SIZE != 0:
@@ -470,6 +479,7 @@ def main(
         full_propagation,
         patch_sampler=patch_sampler,
         allow_partial=allow_partial,
+        gradient_mode=gradient_mode,
     )
     save_results(
         results[0],
@@ -479,7 +489,7 @@ def main(
         results[5],
         results[2],
         results[3],
-        extra_run_config=extra_run_config,
+        extra_run_config={**(extra_run_config or {}), "gradient_mode": gradient_mode},
     )
     print(f"Saved results to: {OUTPUT_DIR.resolve()}")
 

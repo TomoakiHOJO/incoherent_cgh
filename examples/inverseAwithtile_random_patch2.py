@@ -5,6 +5,7 @@ Only the target overlap contributes to the loss, with fixed denominator 64**2.
 """
 from __future__ import annotations
 
+import argparse
 import random
 import sys
 from pathlib import Path
@@ -55,7 +56,7 @@ def select_random_patch(
             generator.randint(minimum, maximum))
 
 
-def main() -> None:
+def main(*, gradient_mode: str = "direct") -> None:
     """Reuse the original workflow and restore its settings after this run."""
     names = (
         "DEVICE", "N", "TILE_SIZE", "PATCH_SIZE", "PITCH", "WAVELENGTH", "Z",
@@ -71,6 +72,7 @@ def main() -> None:
         experiment.main(
             patch_sampler=select_random_patch,
             allow_partial=True,
+            gradient_mode=gradient_mode,
             extra_run_config={
                 "patch_sampling": "uniform independent integer origins including partial target overlap",
                 "allow_partial_patches": True,
@@ -88,4 +90,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gradient-mode", choices=("direct", "recompute"), default="direct",
+                        help="recompute uses one transfer function and one tile graph at a time")
+    main(gradient_mode=parser.parse_args().gradient_mode)

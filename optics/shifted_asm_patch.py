@@ -176,21 +176,31 @@ class ShiftedASMPatchPropagator(nn.Module):
                self.boundary_weight, self.mask_delta_pixels, self.nyquist_average)
         if (key != self._cache_key or self._cached_transfers.device != field.device
                 or self._cached_transfers.dtype != field.dtype):
+            # Drop the module's reference first. A pending backward still owns
+            # any old transfer views it needs, so build a fresh buffer.
+            self.clear_cache()
+            tile_size = self.tile_size
+            fft_size = self.pad_factor * tile_size
+            tile_count = (self.field_size // tile_size) ** 2
             # A cache built during inference must also be safe for later backward.
             with torch.inference_mode(False), torch.no_grad():
-                transfers = [shifted_asm_transfer_function(
-                    self.pad_factor * self.tile_size, wavelength=self.wavelength,
-                    z=self.z, pitch=self.pitch,
-                    shift_x=(patch_top - top) * self.pitch,
-                    shift_y=(patch_left - left) * self.pitch,
-                    dtype=field.dtype, device=field.device,
-                    bandlimit=self.bandlimit, mask_type=self.mask_type,
-                    boundary_weight=self.boundary_weight,
-                    mask_delta_pixels=self.mask_delta_pixels,
-                    nyquist_average=self.nyquist_average,
-                ) for top in range(0, self.field_size, self.tile_size)
-                  for left in range(0, self.field_size, self.tile_size)]
-                self._cached_transfers = torch.stack(transfers)
+                transfers = field.new_empty((tile_count, fft_size, fft_size))
+                index = 0
+                for top in range(0, self.field_size, tile_size):
+                    for left in range(0, self.field_size, tile_size):
+                        transfers[index].copy_(shifted_asm_transfer_function(
+                            fft_size, wavelength=self.wavelength, z=self.z,
+                            pitch=self.pitch,
+                            shift_x=(patch_top - top) * self.pitch,
+                            shift_y=(patch_left - left) * self.pitch,
+                            dtype=field.dtype, device=field.device,
+                            bandlimit=self.bandlimit, mask_type=self.mask_type,
+                            boundary_weight=self.boundary_weight,
+                            mask_delta_pixels=self.mask_delta_pixels,
+                            nyquist_average=self.nyquist_average,
+                        ))
+                        index += 1
+                self._cached_transfers = transfers
             self._cache_key = key
         return self._cached_transfers
 
