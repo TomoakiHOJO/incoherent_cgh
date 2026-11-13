@@ -49,6 +49,7 @@ These are the default rules for research work in this repository; apply them wit
 When preparing research slides:
 
 - Use Japanese for research presentation slides by default; use English only when explicitly requested.
+- Use pure black (#000000) for all slide text, including titles, body text, table text, chart labels, axes, and legends.
 - Make slides concise, readable, and centered on figures.
 - Clearly distinguish Level 1 and Level 2 information.
 - Keep items at the same level conceptually parallel.

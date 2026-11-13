@@ -235,6 +235,7 @@ Do not commit large generated files or virtual environments to Git.
 ## Research presentations
 
 - Use Japanese for research presentation slides by default; use English only when explicitly requested.
+- Use pure black (#000000) for all slide text, including titles, body text, table text, chart labels, axes, and legends.
 - Make slides concise, readable, and centered on figures.
 - Clearly distinguish Level 1 and Level 2; keep content at the same level conceptually parallel.
 - Do not use Level 3 as a general rule.
