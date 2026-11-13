@@ -4,7 +4,9 @@ from __future__ import annotations
 import torch
 
 from optics.image_utils import overlapping_patch_mse
-from optics.shifted_asm import center_pad_shifted_asm_tile, shifted_asm_tile
+from optics.shifted_asm import (
+    ShiftedASMBaseTransfer, center_pad_shifted_asm_tile, shifted_asm_tile,
+)
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator, _validate_geometry
 
 
@@ -13,9 +15,17 @@ class RecomputedPatchMSE:
 
     An optimizer should step only after all tile gradients have accumulated.
     The default builds one transfer function at a time in both passes.
+    With band limiting, cache_base_transfer reuses the unshifted propagation
+    factor while rebuilding the phase ramps and mask for each tile.
     """
 
-    def __init__(self, propagation: ShiftedASMPatchPropagator, *, cache_transfers: bool = False):
+    def __init__(
+        self, propagation: ShiftedASMPatchPropagator, *,
+        cache_transfers: bool = False, cache_base_transfer: bool = False,
+    ):
+        if cache_base_transfer and (cache_transfers or not propagation.bandlimit):
+            raise ValueError("the base cache requires band limiting and no per-patch cache")
+        self.base_transfer = ShiftedASMBaseTransfer() if cache_base_transfer else None
         self.propagation = propagation
         self.cache_transfers = cache_transfers
         tile = propagation.tile_size
@@ -26,6 +36,15 @@ class RecomputedPatchMSE:
 
     def _tile(self, field, origin, top, left, transfer=None):
         op = self.propagation
+        if transfer is None and self.base_transfer is not None:
+            transfer = self.base_transfer.transfer(
+                op.pad_factor * op.tile_size, wavelength=op.wavelength, z=op.z,
+                pitch=op.pitch, shift_x=(origin[0] - top) * op.pitch,
+                shift_y=(origin[1] - left) * op.pitch, dtype=field.dtype,
+                device=field.device, mask_type=op.mask_type,
+                boundary_weight=op.boundary_weight, mask_delta_pixels=op.mask_delta_pixels,
+                nyquist_average=op.nyquist_average,
+            )
         if transfer is None:
             return shifted_asm_tile(
                 field, wavelength=op.wavelength, z=op.z, pitch=op.pitch,

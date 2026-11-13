@@ -116,16 +116,19 @@ phi = torch.nn.Parameter(
 
 `--gradient-mode recompute` を指定すると、出力パッチへの入力タイルの寄与を
 計算グラフなしで合成し、その後に入力タイルごとの伝播を再計算して勾配を蓄積します。
-各タイルの伝達関数は都度生成します。
+各タイルの伝達関数は都度生成します。`--gradient-mode recompute-base-cache` を指定すると、
+シフトなし・マスク適用前の伝播項 `H0` を1枚保持し、各タイルの線形位相とマスクを都度計算します。
+このモードでは帯域制限を有効にしてください。
 
 ```bash
-.venv/bin/python examples/inverseAwithtile_random_patch2.py --gradient-mode recompute
-.venv/bin/python examples/benchmark_patch_recompute_gpu.py \
+.venv/bin/python examples/inverseAwithtile_random_patch2.py --gradient-mode recompute-base-cache
+.venv/bin/python examples/benchmark_patch_recompute_gpu.py --include-base-cache \
   --output outputs/patch-recompute-2048-t512 --size 2048 --tile-size 512 --updates 100
 ```
 
 CUDAベンチマークは、固定格子から選ぶA方式と境界をまたぐC方式それぞれで、
-通常の自動微分、キャッシュ付き再計算、キャッシュなし再計算を同じ初期値・パッチ列で比較します。
+通常の自動微分、全伝達関数を保持する再計算、キャッシュなしの再計算を同じ初期値・パッチ列で比較します。
+`--include-base-cache` を付けると `H0` を1枚保持する再計算も比較します。
 `--target` で入力画像を指定できます。各更新の計測値を `updates.csv` に、
 順伝播・逆伝播・Adamの平均時間とPyTorchの最大割り当てGPUメモリを `gpu_summary.json` に記録します。
 

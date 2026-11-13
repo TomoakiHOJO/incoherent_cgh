@@ -29,3 +29,28 @@ class RecomputedPatchMSETest(unittest.TestCase):
             for actual, ref in zip((phase.grad, alpha.grad), expected):
                 torch.testing.assert_close(actual, ref, rtol=1e-12, atol=1e-12)
             self.assertEqual(op._cached_transfers.numel(), 4*8*8 if cached else 0)
+
+    def test_base_transfer_is_reused_across_patch_origins(self):
+        phase = torch.linspace(0, 6, 64, dtype=torch.float32).view(8, 8).requires_grad_()
+        alpha = torch.zeros((), requires_grad=True)
+        target = torch.ones_like(phase)
+        propagation = ShiftedASMPatchPropagator(
+            8, 4, 4, 633e-9, 0.0003, 10e-6, allow_partial=True,
+            mask_type="soft", mask_delta_pixels=1, nyquist_average=True,
+        )
+        reference = RecomputedPatchMSE(propagation)
+        cached = RecomputedPatchMSE(propagation, cache_base_transfer=True)
+        for origin in ((1, 2), (-2, 6)):
+            phase.grad = alpha.grad = None
+            expected_loss = reference.loss_backward(phase, alpha, target, origin)
+            expected_phase, expected_alpha = phase.grad, alpha.grad
+            phase.grad = alpha.grad = None
+            actual_loss = cached.loss_backward(phase, alpha, target, origin)
+            torch.testing.assert_close(actual_loss, expected_loss)
+            torch.testing.assert_close(phase.grad, expected_phase)
+            torch.testing.assert_close(alpha.grad, expected_alpha)
+            self.assertEqual(propagation._cached_transfers.numel(), 0)
+            if origin == (1, 2):
+                base = cached.base_transfer._base
+            else:
+                self.assertIs(cached.base_transfer._base, base)

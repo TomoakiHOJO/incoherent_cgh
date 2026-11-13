@@ -133,9 +133,8 @@ def shifted_asm_bandlimit_mask(
     propagating = radicand > 0
     fz = torch.sqrt(torch.clamp(radicand, min=0))
     safe_fz = torch.where(propagating, fz, torch.ones_like(fz))
+    del radicand, fz
 
-    gradient_x = shift_x - z * FX / safe_fz
-    gradient_y = shift_y - z * FY / safe_fz
     half_period = FX.shape[0] * pitch / 2
     def axis_weight(gradient: torch.Tensor) -> torch.Tensor:
         radius = gradient.abs()
@@ -153,8 +152,8 @@ def shifted_asm_bandlimit_mask(
         ).clamp(0, 1)
         return (0.5 * (1 + torch.cos(math.pi * coordinate))).float()
 
-    weight_x = axis_weight(gradient_x)
-    weight_y = axis_weight(gradient_y)
+    weight_x = axis_weight(shift_x - z * FX / safe_fz)
+    weight_y = axis_weight(shift_y - z * FY / safe_fz)
     mask = propagating * weight_x * weight_y
     if not nyquist_average or FX.shape[0] % 2:
         return mask
@@ -221,6 +220,7 @@ def shifted_asm_transfer_function(
     phase = 2 * math.pi * (z * fz + shift_x * FX + shift_y * FY)
     h = torch.exp(1j * phase).to(dtype)
     if bandlimit:
+        del radicand, propagating, fz, phase
         mask = shifted_asm_bandlimit_mask(
             FX,
             FY,
@@ -238,6 +238,47 @@ def shifted_asm_transfer_function(
     else:
         h = h * propagating
     return h
+
+
+class ShiftedASMBaseTransfer:
+    """Reuse the unshifted, unmasked transfer and form each shift on demand."""
+
+    def __init__(self) -> None:
+        self._key = None
+        self._base = None
+        self._frequency = None
+
+    def transfer(
+        self, fft_size: int, *, wavelength: float, z: float, pitch: float,
+        shift_x: float, shift_y: float, dtype: torch.dtype, device: torch.device,
+        mask_type: str, boundary_weight: float, mask_delta_pixels: float,
+        nyquist_average: bool,
+    ) -> torch.Tensor:
+        key = (fft_size, wavelength, z, pitch, dtype, device)
+        with torch.inference_mode(False), torch.no_grad():
+            if key != self._key:
+                self._key = None
+                self._base = None
+                fx, fy = shifted_asm_frequency_grid(fft_size, pitch, device=device)
+                radicand = wavelength**(-2) - fx.square() - fy.square()
+                fz = torch.sqrt(torch.clamp(radicand, min=0))
+                self._base = torch.exp(1j * (2 * math.pi * (z * fz))).to(dtype)
+                self._frequency = fx[:, 0]
+                self._key = key
+                del radicand, fz
+            frequency = self._frequency
+            fx, fy = torch.meshgrid(frequency, frequency, indexing="ij")
+            ramp_x = torch.exp(1j * (2 * math.pi * (shift_x * frequency))).to(dtype)
+            ramp_y = torch.exp(1j * (2 * math.pi * (shift_y * frequency))).to(dtype)
+            mask = shifted_asm_bandlimit_mask(
+                fx, fy, wavelength=wavelength, z=z, pitch=pitch,
+                shift_x=shift_x, shift_y=shift_y, mask_type=mask_type,
+                boundary_weight=boundary_weight, mask_delta_pixels=mask_delta_pixels,
+                nyquist_average=nyquist_average,
+            )
+            transfer = self._base * ramp_x[:, None]
+            transfer.mul_(ramp_y[None, :])
+            return transfer.mul_(mask)
 
 
 def shifted_asm_tile(
@@ -266,16 +307,18 @@ def shifted_asm_tile(
         raise TypeError("tile must be complex")
     if wavelength <= 0 or pitch <= 0 or z <= 0:
         raise ValueError("wavelength, pitch, z must be positive")
-    padded, offset = center_pad_shifted_asm_tile(tile, pad_factor)
+    if tile.ndim != 2 or tile.shape[0] != tile.shape[1]:
+        raise ValueError("tile must be a square 2D tensor")
+    if not isinstance(pad_factor, int) or pad_factor < 1:
+        raise ValueError("pad_factor must be an integer >= 1")
     n = tile.shape[0]
-    m = padded.shape[0]
-
     h = shifted_asm_transfer_function(
-        m, wavelength=wavelength, z=z, pitch=pitch, shift_x=shift_x,
+        n * pad_factor, wavelength=wavelength, z=z, pitch=pitch, shift_x=shift_x,
         shift_y=shift_y, dtype=tile.dtype, device=tile.device,
         bandlimit=bandlimit, mask_type=mask_type, boundary_weight=boundary_weight,
         mask_delta_pixels=mask_delta_pixels, nyquist_average=nyquist_average,
     )
+    padded, offset = center_pad_shifted_asm_tile(tile, pad_factor)
     propagated = torch.fft.ifft2(torch.fft.fft2(padded) * h)
     return propagated[offset:offset+n, offset:offset+n]
 

@@ -139,9 +139,13 @@ def optimize(
         raise ValueError("NUM_ITERS must be positive")
     if FULL_EVAL_INTERVAL <= 0:
         raise ValueError("FULL_EVAL_INTERVAL must be positive")
-    if gradient_mode not in ("direct", "recompute"):
-        raise ValueError("gradient_mode must be direct or recompute")
-    recompute = RecomputedPatchMSE(patch_propagation) if gradient_mode == "recompute" else None
+    if gradient_mode not in ("direct", "recompute", "recompute-base-cache"):
+        raise ValueError("gradient_mode must be direct, recompute or recompute-base-cache")
+    recompute = None
+    if gradient_mode != "direct":
+        recompute = RecomputedPatchMSE(
+            patch_propagation, cache_base_transfer=gradient_mode == "recompute-base-cache"
+        )
     sampler = select_random_patch if patch_sampler is None else patch_sampler
 
     phi = torch.nn.Parameter(

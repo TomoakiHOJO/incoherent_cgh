@@ -25,6 +25,7 @@ from optics.shifted_asm_patch import ShiftedASMPatchPropagator
 from optics.shifted_asm_patch_recompute import RecomputedPatchMSE
 
 MODES = ("autograd_cached", "recompute_cached", "recompute_uncached")
+BASE_CACHE_MODE = "recompute_base_cache"
 STAGES = ("forward", "backward", "adam")
 OPTIONS = dict(pad_factor=2, bandlimit=True, mask_type="soft",
                mask_delta_pixels=16.0, nyquist_average=True)
@@ -39,7 +40,10 @@ def trial(args, sampling, mode, phase_file):
     ).cuda()
     recompute = None
     if mode != MODES[0]:
-        recompute = RecomputedPatchMSE(propagation, cache_transfers=mode == MODES[1])
+        recompute = RecomputedPatchMSE(
+            propagation, cache_transfers=mode == "recompute_cached",
+            cache_base_transfer=mode == BASE_CACHE_MODE,
+        )
 
     initial_phase = make_initial_phase(size, "cuda", "random", seed=args.phase_seed)
     phase = torch.nn.Parameter(initial_phase)
@@ -133,8 +137,8 @@ def trial(args, sampling, mode, phase_file):
     rows = [update(step, True) for step in range(1, args.updates + 1)]
     if not (torch.isfinite(phase).all() and torch.isfinite(log_amplitude)):
         raise ValueError("optimization produced non-finite parameters")
-    if mode == MODES[2] and any(row["cache_bytes"] for row in rows):
-        raise RuntimeError("uncached recomputation retained transfer functions")
+    if mode in ("recompute_uncached", BASE_CACHE_MODE) and any(row["cache_bytes"] for row in rows):
+        raise RuntimeError("recomputation retained the per-patch transfer cache")
     torch.save(phase.detach().cpu(), phase_file)
     return dict(rows=rows, gradient_check=gradient_check)
 
@@ -142,11 +146,12 @@ def trial(args, sampling, mode, phase_file):
 def run(args):
     args.output.mkdir(parents=True, exist_ok=False)
     rows, cases = [], []
+    modes = (*MODES, BASE_CACHE_MODE) if args.include_base_cache else MODES
     with tempfile.TemporaryDirectory(prefix="patch-recompute-") as temp:
         phase_file = str(Path(temp) / "phase.pt")
         for sampling in ("A", "C"):
             baseline = None
-            for mode in MODES:
+            for mode in modes:
                 command = [sys.executable, __file__, *sys.argv[1:],
                            "--worker", sampling, mode, phase_file]
                 result = json.loads(subprocess.check_output(command, text=True))
@@ -187,6 +192,7 @@ def run(args):
         git=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         git_dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
         dtype="complex64 / float32", mask=OPTIONS, target_channel="red",
+        cache_bytes="Per-patch transfer cache only; excludes the base H0 tensor",
         initial_phase="uniform random", initial_amplitude=1,
         memory="Maximum PyTorch CUDA allocated memory across all measured updates",
         time="Mean CUDA event time per measured update",
@@ -211,6 +217,8 @@ def main():
     parser.add_argument("--wavelength", type=float, default=633e-9, help="meters")
     parser.add_argument("--distance", type=float, default=0.03, help="meters")
     parser.add_argument("--pitch", type=float, default=10e-6, help="meters")
+    parser.add_argument("--include-base-cache", action="store_true",
+                        help="also benchmark recomputation with one reusable H0")
     parser.add_argument("--worker", nargs=3, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.size <= 0 or args.tile_size <= 0 or args.size % args.tile_size:
