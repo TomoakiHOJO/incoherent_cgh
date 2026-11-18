@@ -1,3 +1,4 @@
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from optics.experiment_utils import get_output_directory
+from optics.experiment_utils import coherent_adam_uses_fused, get_output_directory
 from optics.image_metrics import (
     compute_image_metrics,
     compute_intensity_statistics,
@@ -22,7 +23,7 @@ from optics.image_utils import (
     prepare_intensity_for_display,
 )
 from optics.phase_utils import make_initial_phase, save_phase_hologram
-from optics.propagation import AngularSpectrum
+from optics.propagation import AngularSpectrum, MemoryEfficientAngularSpectrum
 
 
 # -----------------------------------------------------------------------------
@@ -41,7 +42,11 @@ INITIAL_PHASE = "random"  # "random" or "zero"
 SEED = 42  # random初期位相の乱数seed
 
 TARGET_IMAGE_PATH = PROJECT_ROOT / "data" / "targets" / "pepper.tiff"
-OUTPUT_DIR = get_output_directory(PROJECT_ROOT, __file__)
+parser = argparse.ArgumentParser(description="Coherent full-window ASM optimization")
+parser.add_argument("--gradient-mode", choices=("direct", "memory"), default="direct")
+gradient_mode = parser.parse_args().gradient_mode
+output_name = "inverseA_memory" if gradient_mode == "memory" else Path(__file__).stem
+OUTPUT_DIR = get_output_directory(PROJECT_ROOT, output_name)
 
 cfg = SimpleNamespace(nx=N, ny=N, lambdas=WAVELENGTH)
 
@@ -62,12 +67,14 @@ print(f"target_intensity: mean={target_intensity.mean():.6f}")
 # -----------------------------------------------------------------------------
 # 3. 伝搬器
 # -----------------------------------------------------------------------------
-propagation = AngularSpectrum(
+propagation_type = MemoryEfficientAngularSpectrum if gradient_mode == "memory" else AngularSpectrum
+propagation = propagation_type(
     cfg=cfg,
     z=Z,
     pitch_x=PITCH,
     pitch_y=PITCH,
     pad_factor=2,
+    transfer_phase_dtype=torch.float32,
 ).to(DEVICE)
 
 
@@ -82,7 +89,8 @@ log_amplitude = torch.nn.Parameter(
     torch.tensor(0.0, dtype=torch.float32, device=DEVICE)
 )
 
-optimizer = torch.optim.Adam([phi, log_amplitude], lr=LR)
+adam_fused = coherent_adam_uses_fused(gradient_mode, DEVICE)
+optimizer = torch.optim.Adam([phi, log_amplitude], lr=LR, fused=adam_fused or None)
 
 loss_history = []
 amplitude_history = []
@@ -92,14 +100,18 @@ amplitude_history = []
 # 5. 位相と振幅を同時最適化
 # -----------------------------------------------------------------------------
 for step in range(NUM_ITERS):
-    optimizer.zero_grad()
+    optimizer.zero_grad(set_to_none=True)
 
     amplitude = torch.exp(log_amplitude)
     field_at_slm = amplitude * torch.exp(1j * phi)
 
     field_at_screen = propagation(field_at_slm)
+    if gradient_mode == "memory":
+        del field_at_slm
     screen_intensity = torch.abs(field_at_screen) ** 2
     loss = mean_squared_error(target_intensity, screen_intensity)
+    if gradient_mode == "memory":
+        del field_at_screen, screen_intensity
 
     loss.backward()
     optimizer.step()
@@ -151,11 +163,17 @@ with (OUTPUT_DIR / "run_config.json").open("w", encoding="utf-8") as file:
     json.dump(
         {
             "device": DEVICE,
+            "gradient_mode": gradient_mode,
+            "adam_fused": adam_fused,
+            "fft_backend": propagation.fft.backend(DEVICE) if gradient_mode == "memory" else "torch",
             "n": N,
             "pitch_metres": PITCH,
             "wavelength_metres": WAVELENGTH,
             "distance_metres": Z,
             "pad_factor": 2,
+            "transfer_phase_dtype": "float32",
+            "transfer_dtype": "complex64",
+            "field_dtype": "complex64",
             "num_iters": NUM_ITERS,
             "learning_rate": LR,
             "initial_phase": INITIAL_PHASE,

@@ -7,7 +7,9 @@ import numpy as np
 import torch
 from torch import nn
 from optics.phase_utils import wrap_phase_in_place_
-from optics.propagation import AngularSpectrum
+from optics.incoherent_streamed import StreamedIncoherentPatches
+from optics.incoherent_tile_propagation import IncoherentTilePropagation
+from optics.propagation import AngularSpectrum, MemoryEfficientAngularSpectrum
 from optics.shifted_asm import TiledShiftedAngularSpectrum
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator
 
@@ -42,7 +44,7 @@ class IncoherentMultiPlane(nn.Module):
         self.shape, self.ph = (size, size), ph
         self.screens = nn.ModuleDict(screens)
 
-    def forward(self, amplitude, phase, wavefronts, *, patches=None):
+    def forward(self, amplitude, phase, wavefronts, *, patches=None, phase_mask=None):
         if amplitude.shape != self.shape or phase.shape != self.shape:
             raise ValueError(f'amplitude and phase must have shape {self.shape}')
         if wavefronts.ndim != 3 or len(wavefronts) < 1 or wavefronts.shape[-2:] != self.shape:
@@ -50,6 +52,10 @@ class IncoherentMultiPlane(nn.Module):
         if patches and not set(patches) <= set(self.screens):
             raise ValueError('Unknown screen in patch origins')
         modulated = torch.exp(1j * phase) * self.ph(amplitude * wavefronts)
+        if phase_mask is not None:
+            if phase_mask.shape != self.shape:
+                raise ValueError(f'phase_mask must have shape {self.shape}')
+            modulated = modulated * phase_mask
         return {label: screen(modulated, (patches or {}).get(label)).abs().square().mean(0)
                 for label, screen in self.screens.items()}
 
@@ -62,8 +68,8 @@ class IncoherentTwoHologram(IncoherentMultiPlane):
         p1 = AngularSpectrum(cfg, z1, pitch, pitch, pad_factor) if p1 is None else p1
         super().__init__(size, ph, {'Z1': ScreenPropagation(p1)})
 
-    def forward(self, amplitude, phase, wavefronts):
-        return super().forward(amplitude, phase, wavefronts)['Z1']
+    def forward(self, amplitude, phase, wavefronts, *, phase_mask=None):
+        return super().forward(amplitude, phase, wavefronts, phase_mask=phase_mask)['Z1']
 
 
 class IncoherentTiledTwoHologram(IncoherentTwoHologram):
@@ -84,8 +90,11 @@ def make_incoherent_model(size, wavelength, pitch, zh, z1, z2=None, *,
                           method_zh='asm', method_z1='asm', method_z2='asm',
                           tile_size=64, pad_factor=2, bandlimit=True,
                           mask_type='soft', boundary_weight=0.5,
-                          mask_delta_pixels=16.0, nyquist_average=True):
+                          mask_delta_pixels=16.0, nyquist_average=True,
+                          execution_mode='legacy'):
     """区間ごとの伝播法を選ぶ。sampled_shiftedの評価は全体伝播。"""
+    if execution_mode not in ('legacy', 'memory', 'speed'):
+        raise ValueError('Unknown incoherent execution mode')
     if method_zh not in ('asm', 'shifted'):
         raise ValueError('Zh method must be asm or shifted')
     cfg = SimpleNamespace(nx=size, ny=size, lambdas=wavelength)
@@ -96,7 +105,12 @@ def make_incoherent_model(size, wavelength, pitch, zh, z1, z2=None, *,
 
     def full(method, distance):
         if method == 'asm':
+            if execution_mode == 'memory':
+                return _WavefrontBatchPropagation(
+                    MemoryEfficientAngularSpectrum(cfg, distance, pitch, pitch, pad_factor))
             return AngularSpectrum(cfg, distance, pitch, pitch, pad_factor)
+        if execution_mode != 'legacy':
+            return IncoherentTilePropagation(execution_mode=execution_mode, z=distance, **options)
         return _WavefrontBatchPropagation(TiledShiftedAngularSpectrum(z=distance, **options))
 
     screens = {}
@@ -105,10 +119,13 @@ def make_incoherent_model(size, wavelength, pitch, zh, z1, z2=None, *,
             continue
         if method not in ('asm', 'shifted', 'sampled_shifted'):
             raise ValueError(f'Unknown method for {label}: {method}')
-        patch = (ShiftedASMPatchPropagator(z=distance, patch_size=tile_size,
-                                          allow_partial=True, **options)
-                 if method == 'sampled_shifted' else None)
-        screens[label] = ScreenPropagation(full(method, distance), patch)
+        full_propagation = full(method, distance)
+        patch = None
+        if method == 'sampled_shifted':
+            patch = (ShiftedASMPatchPropagator(z=distance, patch_size=tile_size,
+                                               allow_partial=True, **options)
+                     if execution_mode == 'legacy' else full_propagation)
+        screens[label] = ScreenPropagation(full_propagation, patch)
     return IncoherentMultiPlane(size, full(method_zh, zh), screens)
 
 
@@ -140,10 +157,87 @@ def load_holograms(amplitude_path, phase_path, device='cpu', *, amplitude_max=4.
     return tensors
 
 
-def random_wavefronts(count, size, generator, device):
+def random_wavefronts(count, size, generator, device, *, dtype=None):
     """CPU生成器から連続生成する、振幅1・画素ごとのランダム位相。"""
-    phase = 2 * torch.pi * torch.rand((count, size, size), generator=generator)
+    phase = 2 * torch.pi * torch.rand((count, size, size), generator=generator, dtype=dtype)
     return torch.exp(1j * phase).to(device)
+
+
+class RandomWavefrontReplay:
+    """Generate and replay a training batch without retaining its wavefronts."""
+
+    def __init__(self, count, size, generator):
+        if count < 1:
+            raise ValueError('wavefront count must be positive')
+        self.count = count
+        self.size = size
+        self.generator = generator
+        self.state = generator.get_state()
+        self.advanced = False
+
+    def __len__(self):
+        return self.count
+
+    def batches(self, batch_size, device):
+        replay = torch.Generator(device='cpu')
+        replay.set_state(self.state)
+        for start in range(0, self.count, batch_size):
+            count = min(batch_size, self.count - start)
+            yield random_wavefronts(count, self.size, replay, device)
+        if not self.advanced:
+            self.generator.set_state(replay.get_state())
+            self.advanced = True
+
+
+class _TiledWavefront:
+    """A fixed incident wave indexed by an aligned spatial tile."""
+
+    dtype = torch.complex64
+
+    def __init__(self, size, tile_size, seed, device, *, generate_on_device=False):
+        self.shape = (size, size)
+        self.tile_size = tile_size
+        self.tiles_per_axis = size // tile_size
+        self.device = device
+        self.generation_device = device if generate_on_device else 'cpu'
+        self.generator = torch.Generator(device=self.generation_device)
+        generator = torch.Generator(device='cpu').manual_seed(seed)
+        self.seeds = torch.randint(
+            0, 2**32, (self.tiles_per_axis**2,), generator=generator,
+        ).tolist()
+
+    def __getitem__(self, window):
+        row, column = window
+        index = (row.start // self.tile_size) * self.tiles_per_axis + column.start // self.tile_size
+        generator = self.generator.manual_seed(self.seeds[index])
+        if self.generation_device == 'cpu':
+            return random_wavefronts(1, self.tile_size, generator, self.device, dtype=torch.float32)[0]
+        phase = 2 * torch.pi * torch.rand((self.tile_size, self.tile_size), generator=generator,
+                                         device=self.generation_device, dtype=torch.float32)
+        return torch.exp(1j * phase)
+
+
+class RandomTiledWavefrontReplay(RandomWavefrontReplay):
+    """Replay one seed per wave and regenerate its incident field tile by tile."""
+
+    def __init__(self, count, size, generator, *, tile_size, generate_on_device=False):
+        super().__init__(count, size, generator)
+        if size < 1 or tile_size < 1 or size % tile_size:
+            raise ValueError('tile_size must divide the field size')
+        self.tile_size = tile_size
+        self.generate_on_device = generate_on_device
+
+    def batches(self, batch_size, device):
+        if batch_size != 1:
+            raise ValueError('Tile wavefront replay requires batch size one')
+        replay = torch.Generator(device='cpu')
+        replay.set_state(self.state)
+        for seed in torch.randint(0, 2**32, (self.count,), generator=replay).tolist():
+            yield (_TiledWavefront(self.size, self.tile_size, seed, device,
+                                   generate_on_device=self.generate_on_device),)
+        if not self.advanced:
+            self.generator.set_state(replay.get_state())
+            self.advanced = True
 
 
 def projected_step(optimizer, amplitude, phase, *, amplitude_max=4.0):
@@ -183,18 +277,44 @@ def incoherent_mse_backward(model, amplitude, phase, target, wavefronts, batch_s
     """同じ波面・パッチを2回伝播し平均強度MSEの勾配を蓄積。面別損失は和。"""
     if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size < 1:
         raise ValueError('batch_size must be a positive integer')
-    if wavefronts.ndim != 3 or len(wavefronts) < 1:
+    if isinstance(wavefronts, torch.Tensor) and (wavefronts.ndim != 3 or len(wavefronts) < 1):
         raise ValueError('wavefronts must have shape (M,N,N), M > 0')
     count = len(wavefronts)
     targets, total, tensor_output = _planes(target), None, None
+    streamed = None
+    if (type(model) is IncoherentMultiPlane and batch_size == 1
+            and amplitude.is_leaf and phase.is_leaf
+            and amplitude.requires_grad and phase.requires_grad
+            and amplitude.dtype == phase.dtype and amplitude.dtype in (torch.float32, torch.float64)):
+        streamed = StreamedIncoherentPatches.for_model(model, patches)
+    if streamed is not None and (amplitude.shape != model.shape or phase.shape != model.shape):
+        raise ValueError(f'amplitude and phase must have shape {model.shape}')
+
+    tiled_wavefronts = isinstance(wavefronts, RandomTiledWavefrontReplay)
+    if tiled_wavefronts and (streamed is None or wavefronts.tile_size != streamed.zh.tile_size):
+        raise ValueError('Tile wavefront replay requires the streamed phase-plane path and matching tiles')
 
     def predict(batch):
+        if streamed is not None:
+            if tiled_wavefronts:
+                if batch[0].shape != model.shape:
+                    raise ValueError('Wavefront and hologram sizes differ')
+                return streamed.intensities(amplitude, phase, batch[0])
+            if batch.shape[-2:] != model.shape or not batch.is_complex():
+                raise ValueError('Expected complex wavefronts at the configured field size')
+            return streamed.intensities(amplitude, phase, batch[0])
         return (model(amplitude, phase, batch, patches=patches) if patches
                 else model(amplitude, phase, batch))
 
+    def batches():
+        if isinstance(wavefronts, RandomWavefrontReplay):
+            yield from wavefronts.batches(batch_size, amplitude.device)
+        else:
+            for start in range(0, count, batch_size):
+                yield wavefronts[start:start + batch_size].to(amplitude.device)
+
     with torch.no_grad():
-        for start in range(0, count, batch_size):
-            batch = wavefronts[start:start + batch_size]
+        for batch in batches():
             result = predict(batch)
             tensor_output = not isinstance(result, dict)
             predicted = _planes(result)
@@ -204,6 +324,7 @@ def incoherent_mse_backward(model, amplitude, phase, target, wavefronts, batch_s
                 total = {label: torch.zeros_like(value) for label, value in predicted.items()}
             for label, value in predicted.items():
                 total[label] += value * (len(batch) / count)
+            del batch, result, predicted, value
         losses, residuals = {}, {}
         for label, value in total.items():
             losses[label], residuals[label] = screen_mse_terms(
@@ -212,12 +333,16 @@ def incoherent_mse_backward(model, amplitude, phase, target, wavefronts, batch_s
         loss = sum(losses.values())
         if not torch.isfinite(loss):
             raise RuntimeError('Non-finite incoherent MSE')
-    for start in range(0, count, batch_size):
-        batch = wavefronts[start:start + batch_size]
+    for batch in batches():
+        if streamed is not None:
+            streamed.accumulate(amplitude, phase, batch[0], residuals, count)
+            del batch
+            continue
         predicted = _planes(predict(batch))
         surrogate = sum((predicted[label] * residual).sum()
                         for label, residual in residuals.items()) * (len(batch) / count)
         surrogate.backward()
+        del batch, predicted, surrogate
     return loss, total['Z1'] if tensor_output else total
 
 

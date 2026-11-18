@@ -16,7 +16,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from optics.experiment_utils import get_output_directory
+from optics.experiment_utils import coherent_adam_uses_fused, get_output_directory
 from optics.image_metrics import (
     compute_image_metrics,
     compute_intensity_statistics,
@@ -29,6 +29,8 @@ from optics.image_utils import (
     prepare_intensity_for_display,
 )
 from optics.phase_utils import make_initial_phase, save_phase_hologram
+from optics._tile_adjoint_fft import TileAdjointFFT
+from optics.shifted_asm import ShiftedASMBaseTransfer
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator
 from optics.shifted_asm_patch_recompute import RecomputedPatchMSE
 from optics.tiled_shifted_asm_sequential import (
@@ -118,6 +120,9 @@ def evaluate_full_field(
     return intensity, loss
 
 
+GRADIENT_MODES = ("direct", "recompute", "recompute-base-cache", "memory", "speed")
+
+
 def optimize(
     target_intensity: torch.Tensor,
     patch_propagation: ShiftedASMPatchPropagator,
@@ -139,12 +144,19 @@ def optimize(
         raise ValueError("NUM_ITERS must be positive")
     if FULL_EVAL_INTERVAL <= 0:
         raise ValueError("FULL_EVAL_INTERVAL must be positive")
-    if gradient_mode not in ("direct", "recompute", "recompute-base-cache"):
-        raise ValueError("gradient_mode must be direct, recompute or recompute-base-cache")
+    if gradient_mode not in GRADIENT_MODES:
+        raise ValueError(f"gradient_mode must be one of {GRADIENT_MODES}")
     recompute = None
-    if gradient_mode != "direct":
+    speed_transfer = None
+    if gradient_mode in ("memory", "speed") and not patch_propagation.bandlimit:
+        raise ValueError("memory and speed modes require band limiting")
+    if gradient_mode == "speed":
+        speed_transfer = ShiftedASMBaseTransfer(mask_dtype=torch.float32, phase_dtype=torch.float32)
+    elif gradient_mode != "direct":
         recompute = RecomputedPatchMSE(
-            patch_propagation, cache_base_transfer=gradient_mode == "recompute-base-cache"
+            patch_propagation,
+            cache_base_transfer=gradient_mode in ("recompute-base-cache", "memory"),
+            memory_priority=gradient_mode == "memory",
         )
     sampler = select_random_patch if patch_sampler is None else patch_sampler
 
@@ -154,7 +166,8 @@ def optimize(
     log_amplitude = torch.nn.Parameter(
         torch.tensor(0.0, dtype=torch.float32, device=DEVICE)
     )
-    optimizer = torch.optim.Adam([phi, log_amplitude], lr=LR)
+    adam_fused = coherent_adam_uses_fused(gradient_mode, DEVICE)
+    optimizer = torch.optim.Adam([phi, log_amplitude], lr=LR, fused=adam_fused or None)
     patch_generator = random.Random(SEED)
     patch_history: list[dict[str, int | float]] = []
     full_history: list[dict[str, int | float]] = []
@@ -185,9 +198,12 @@ def optimize(
         else:
             amplitude = torch.exp(log_amplitude)
             input_field = amplitude * torch.exp(1j * phi)
-            output_patch = patch_propagation(input_field, top, left)
+            if speed_transfer is None:
+                output_patch = patch_propagation(input_field, top, left)
+            else:
+                output_patch = patch_propagation(input_field, top, left, base_transfer=speed_transfer)
             intensity_patch = output_patch.abs().square()
-            if allow_partial:
+            if allow_partial or speed_transfer is not None:
                 loss = overlapping_patch_mse(intensity_patch, target_intensity, top, left)
             else:
                 target_patch = target_intensity[
@@ -493,7 +509,14 @@ def main(
         results[5],
         results[2],
         results[3],
-        extra_run_config={**(extra_run_config or {}), "gradient_mode": gradient_mode},
+        extra_run_config={
+            **(extra_run_config or {}),
+            "gradient_mode": gradient_mode,
+            "adam_fused": coherent_adam_uses_fused(gradient_mode, DEVICE),
+            "transfer_phase_dtype": "float32" if gradient_mode in ("memory", "speed") else "float64",
+            "patch_mask_calculation_dtype": "float32" if gradient_mode in ("memory", "speed") else "float64",
+            "adjoint_fft_backend": TileAdjointFFT.backend(DEVICE) if gradient_mode == "memory" else None,
+        },
     )
     print(f"Saved results to: {OUTPUT_DIR.resolve()}")
 

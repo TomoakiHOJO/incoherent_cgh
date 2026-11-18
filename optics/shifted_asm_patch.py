@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from optics.shifted_asm import (
-    shifted_asm_tile, shifted_asm_transfer_function, validate_shifted_asm_mask_options,
+    ShiftedASMBaseTransfer, shifted_asm_tile, shifted_asm_transfer_function, validate_shifted_asm_mask_options,
 )
 
 
@@ -169,11 +169,11 @@ class ShiftedASMPatchPropagator(nn.Module):
         self._cached_transfers = self._cached_transfers.new_empty(0)
         self._cache_key = None
 
-    def _transfers(self, field, patch_top, patch_left):
+    def _transfers(self, field, patch_top, patch_left, base_transfer=None):
         key = (patch_top, patch_left, field.device, field.dtype,
                self.field_size, self.tile_size, self.patch_size, self.wavelength,
                self.z, self.pitch, self.pad_factor, self.bandlimit, self.mask_type,
-               self.boundary_weight, self.mask_delta_pixels, self.nyquist_average)
+               self.boundary_weight, self.mask_delta_pixels, self.nyquist_average, base_transfer)
         if (key != self._cache_key or self._cached_transfers.device != field.device
                 or self._cached_transfers.dtype != field.dtype):
             # Drop the module's reference first. A pending backward still owns
@@ -182,19 +182,27 @@ class ShiftedASMPatchPropagator(nn.Module):
             tile_size = self.tile_size
             fft_size = self.pad_factor * tile_size
             tile_count = (self.field_size // tile_size) ** 2
+            if base_transfer is None:
+                build_transfer = shifted_asm_transfer_function
+                bandlimit_option = {"bandlimit": self.bandlimit}
+            else:
+                if not self.bandlimit:
+                    raise ValueError("the base transfer requires band limiting")
+                build_transfer = base_transfer.transfer
+                bandlimit_option = {}
             # A cache built during inference must also be safe for later backward.
             with torch.inference_mode(False), torch.no_grad():
                 transfers = field.new_empty((tile_count, fft_size, fft_size))
                 index = 0
                 for top in range(0, self.field_size, tile_size):
                     for left in range(0, self.field_size, tile_size):
-                        transfers[index].copy_(shifted_asm_transfer_function(
+                        transfers[index].copy_(build_transfer(
                             fft_size, wavelength=self.wavelength, z=self.z,
                             pitch=self.pitch,
                             shift_x=(patch_top - top) * self.pitch,
                             shift_y=(patch_left - left) * self.pitch,
                             dtype=field.dtype, device=field.device,
-                            bandlimit=self.bandlimit, mask_type=self.mask_type,
+                            **bandlimit_option, mask_type=self.mask_type,
                             boundary_weight=self.boundary_weight,
                             mask_delta_pixels=self.mask_delta_pixels,
                             nyquist_average=self.nyquist_average,
@@ -209,6 +217,8 @@ class ShiftedASMPatchPropagator(nn.Module):
         field: torch.Tensor,
         patch_top: int,
         patch_left: int,
+        *,
+        base_transfer: ShiftedASMBaseTransfer | None = None,
     ) -> torch.Tensor:
         """Share transfer functions across leading wavefront dimensions and calls."""
         expected = (self.field_size, self.field_size)
@@ -220,7 +230,7 @@ class ShiftedASMPatchPropagator(nn.Module):
             raise TypeError("field must be complex")
         _validate_geometry(self.field_size, self.tile_size, self.patch_size,
                            patch_top, patch_left, allow_partial=self.allow_partial)
-        transfers = self._transfers(field, patch_top, patch_left)
+        transfers = self._transfers(field, patch_top, patch_left, base_transfer)
         n = self.tile_size
         m = self.pad_factor * n
         offset = (m - n) // 2

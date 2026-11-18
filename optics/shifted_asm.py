@@ -48,12 +48,9 @@ def shifted_asm_frequency_grid(
     pitch: float,
     *,
     device: torch.device | str | None = None,
+    dtype: torch.dtype = torch.float64,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the unshifted 2D frequency grid used by shifted ASM.
-
-    Both arrays use float64 so that the large propagation phase remains
-    accurate.  Array axis 0 is ``fx`` and axis 1 is ``fy``.
-    """
+    """Return the unshifted frequency grid, with axes fx and fy respectively."""
     if not isinstance(fft_size, int) or fft_size < 1:
         raise ValueError("fft_size must be an integer >= 1")
     if pitch <= 0:
@@ -63,7 +60,7 @@ def shifted_asm_frequency_grid(
         fft_size,
         d=pitch,
         device=device,
-        dtype=torch.float64,
+        dtype=dtype,
     )
     return torch.meshgrid(frequency, frequency, indexing="ij")
 
@@ -81,6 +78,7 @@ def shifted_asm_bandlimit_mask(
     boundary_weight: float = 0.5,
     mask_delta_pixels: float = 16.0,
     nyquist_average: bool = False,
+    _reuse_workspace: bool = False,
 ) -> torch.Tensor:
     """Return phase-gradient band-limit amplitude weights.
 
@@ -129,11 +127,23 @@ def shifted_asm_bandlimit_mask(
                     "nyquist_average requires integer-pixel shifts"
                 )
 
-    radicand = wavelength**(-2) - FX.square() - FY.square()
-    propagating = radicand > 0
-    fz = torch.sqrt(torch.clamp(radicand, min=0))
-    safe_fz = torch.where(propagating, fz, torch.ones_like(fz))
-    del radicand, fz
+    # Meshgrid inputs are broadcast views. Form the radicand from the
+    # frequency vectors so squaring does not allocate two full planes.
+    if _reuse_workspace:
+        if mask_type != "soft" or FX.dtype != torch.float32 or FY.dtype != torch.float32:
+            raise ValueError("workspace reuse requires a float32 soft mask")
+        radicand = wavelength**(-2) - FX[:, :1].square()
+        safe_fz = radicand - FY[:1, :].square()
+        propagating = safe_fz > 0
+        safe_fz.clamp_min_(0).sqrt_()
+        # Preserve the reference value of 1 at nonpropagating frequencies.
+        safe_fz.masked_fill_(~propagating, 1)
+    else:
+        radicand = wavelength**(-2) - FX.square() - FY.square()
+        propagating = radicand > 0
+        fz = torch.sqrt(torch.clamp(radicand, min=0))
+        safe_fz = torch.where(propagating, fz, torch.ones_like(fz))
+        del radicand, fz
 
     half_period = FX.shape[0] * pitch / 2
     def axis_weight(gradient: torch.Tensor) -> torch.Tensor:
@@ -152,11 +162,31 @@ def shifted_asm_bandlimit_mask(
         ).clamp(0, 1)
         return (0.5 * (1 + torch.cos(math.pi * coordinate))).float()
 
-    weight_x = axis_weight(shift_x - z * FX / safe_fz)
-    weight_y = axis_weight(shift_y - z * FY / safe_fz)
-    mask = propagating * weight_x * weight_y
-    if not nyquist_average or FX.shape[0] % 2:
-        return mask
+    if _reuse_workspace:
+        def soft_weight_(gradient):
+            gradient.abs_().sub_(half_period).div_(mask_delta_pixels * pitch)
+            gradient.clamp_(-1, 1).mul_(math.pi).div_(2).sin_()
+            return gradient.neg_().add_(1).mul_(0.5)
+
+        # The x buffer becomes the result, and the y buffer is temporary.
+        weight_x = torch.empty_like(safe_fz)
+        torch.mul(FX, z, out=weight_x)
+        weight_x.div_(safe_fz).neg_().add_(shift_x)
+        soft_weight_(weight_x)
+
+        weight_y = torch.empty_like(safe_fz)
+        torch.mul(FY, z, out=weight_y)
+        weight_y.div_(safe_fz).neg_().add_(shift_y)
+        soft_weight_(weight_y)
+        mask = weight_x
+        if not nyquist_average or FX.shape[0] % 2:
+            return mask.mul_(propagating).mul_(weight_y)
+    else:
+        weight_x = axis_weight(shift_x - z * FX / safe_fz)
+        weight_y = axis_weight(shift_y - z * FY / safe_fz)
+        mask = propagating * weight_x * weight_y
+        if not nyquist_average or FX.shape[0] % 2:
+            return mask
 
     # Sign flips leave fz and the propagating condition unchanged. Evaluate
     # only the affected row/column, not four full work grids. Keep the
@@ -171,12 +201,11 @@ def shifted_asm_bandlimit_mask(
     row_other = propagating[index, :] * positive_x * weight_y[index, :]
     column_other = propagating[:, index] * weight_x[:, index] * positive_y
     corner_other = propagating[index, index] * positive_x[index] * positive_y[index]
-    averaged = mask.clone()
+    averaged = mask.mul_(propagating).mul_(weight_y) if _reuse_workspace else mask.clone()
+    corner = (mask[index, index] + row_other[index] + column_other[index] + corner_other) / 4
     averaged[index, :] = (mask[index, :] + row_other) / 2
     averaged[:, index] = (mask[:, index] + column_other) / 2
-    averaged[index, index] = (
-        mask[index, index] + row_other[index] + column_other[index] + corner_other
-    ) / 4
+    averaged[index, index] = corner
     return averaged
 
 
@@ -243,7 +272,14 @@ def shifted_asm_transfer_function(
 class ShiftedASMBaseTransfer:
     """Reuse the unshifted, unmasked transfer and form each shift on demand."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, mask_dtype: torch.dtype = torch.float64,
+                 phase_dtype: torch.dtype = torch.float64) -> None:
+        if mask_dtype not in (torch.float32, torch.float64):
+            raise ValueError("mask_dtype must be float32 or float64")
+        if phase_dtype not in (torch.float32, torch.float64):
+            raise ValueError("phase_dtype must be float32 or float64")
+        self.mask_dtype = mask_dtype
+        self.phase_dtype = phase_dtype
         self._key = None
         self._base = None
         self._frequency = None
@@ -259,23 +295,28 @@ class ShiftedASMBaseTransfer:
             if key != self._key:
                 self._key = None
                 self._base = None
-                fx, fy = shifted_asm_frequency_grid(fft_size, pitch, device=device)
+                fx, fy = shifted_asm_frequency_grid(fft_size, pitch, device=device,
+                                                     dtype=self.phase_dtype)
                 radicand = wavelength**(-2) - fx.square() - fy.square()
                 fz = torch.sqrt(torch.clamp(radicand, min=0))
-                self._base = torch.exp(1j * (2 * math.pi * (z * fz))).to(dtype)
+                phase = ((2 * math.pi * z) * fz if self.phase_dtype == torch.float32
+                         else 2 * math.pi * (z * fz))
+                self._base = torch.exp(1j * phase).to(dtype)
                 self._frequency = fx[:, 0]
                 self._key = key
-                del radicand, fz
+                del radicand, fz, phase
             frequency = self._frequency
-            fx, fy = torch.meshgrid(frequency, frequency, indexing="ij")
-            ramp_x = torch.exp(1j * (2 * math.pi * (shift_x * frequency))).to(dtype)
-            ramp_y = torch.exp(1j * (2 * math.pi * (shift_y * frequency))).to(dtype)
+            mask_frequency = frequency.to(self.mask_dtype)
+            fx, fy = torch.meshgrid(mask_frequency, mask_frequency, indexing="ij")
             mask = shifted_asm_bandlimit_mask(
                 fx, fy, wavelength=wavelength, z=z, pitch=pitch,
                 shift_x=shift_x, shift_y=shift_y, mask_type=mask_type,
                 boundary_weight=boundary_weight, mask_delta_pixels=mask_delta_pixels,
                 nyquist_average=nyquist_average,
+                _reuse_workspace=self.mask_dtype == torch.float32 and mask_type == "soft",
             )
+            ramp_x = torch.exp(1j * (2 * math.pi * (shift_x * frequency))).to(dtype)
+            ramp_y = torch.exp(1j * (2 * math.pi * (shift_y * frequency))).to(dtype)
             transfer = self._base * ramp_x[:, None]
             transfer.mul_(ramp_y[None, :])
             return transfer.mul_(mask)

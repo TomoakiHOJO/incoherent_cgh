@@ -39,6 +39,11 @@ python examples/phase_to_image.py outputs/inverseAandB/phase_hologram.npy 0.10
 伝搬距離、開口半径、波長などは `examples/forward_propagation.py` の先頭にある
 `DISTANCES`、`APERTURE_RADIUS`、`WAVELENGTH` を直接書き換えて変更できます。
 
+通常ASMのコヒーレント最適化では、`examples/inverseA.py --gradient-mode memory` で
+FFT・伝達関数との積・IFFTの作業バッファを再利用できます。固定の伝達関数を使う一階の随伴を計算し、
+全画面のMSEでAdamを更新します。既定の `direct` は通常の自動微分を使います。
+`run_config.json` にモードとFFTバックエンドを保存します。
+
 ## 目標画像と MSE の共通関数
 
 ```python
@@ -131,6 +136,32 @@ CUDAベンチマークは、固定格子から選ぶA方式と境界をまたぐ
 `--include-base-cache` を付けると `H0` を1枚保持する再計算も比較します。
 `--target` で入力画像を指定できます。各更新の計測値を `updates.csv` に、
 順伝播・逆伝播・Adamの平均時間とPyTorchの最大割り当てGPUメモリを `gpu_summary.json` に記録します。
+
+C方式で `--gradient-mode memory` と `--gradient-mode speed` を明示的に選べます。
+どちらも通常ASMと伝播位相をfloat32に揃え、伝達関数と波面はcomplex64を使います。
+パッチ用の帯域制限マスクもfloat32で計算します。
+パッチのサンプリングと損失、1更新あたりの勾配の集計範囲、全画面評価の経路は共通です。
+
+- `memory` は `H0` だけをキャッシュし、入力タイルごとに再伝播して随伴を計算します。
+  タイル専用の伝達関数は逆伝播で上書きします。固定の伝達関数に対する1回の一階微分に対応します。
+  CUDAではcuFFTが利用できる場合に入出力アドレスを共有します。CPUなどではPyTorchの `out=` に
+  フォールバックし、FFT内部の一時割り当てはバックエンドに依存します。
+- `speed` は選択パッチへの伝達関数を全入力タイル分保持し、直接自動微分します。
+
+新しい2モードは帯域制限が有効なコヒーレント光のパッチ最適化用です。
+`run_config.json` に選択モード、パッチのマスク精度、随伴FFTのバックエンドを保存します。
+
+## コヒーレント光の全タイル省メモリ最適化
+
+```bash
+.venv/bin/python examples/inverseAwithtile_sequential.py --gradient-mode memory --seed 42
+```
+
+全出力タイルを1枚ずつ合成し、各タイルのMSEを全画面に占める画素割合で重み付けして
+その場で逆伝播します。全タイルの勾配を積算してからAdamを1回更新します。
+伝播にはC方式と同じインプレースFFTと基準伝達関数キャッシュを使います。
+最終評価では出力強度をタイルごとに保存用の全画面に書き込みます。
+既定の `direct` は全画面を組み立てる逐次伝播です。
 
 ## 2平面のパッチ最適化
 

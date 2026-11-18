@@ -1,3 +1,4 @@
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from optics.experiment_utils import get_output_directory
+from optics.experiment_utils import coherent_adam_uses_fused, get_output_directory
 from optics.image_metrics import (
     compute_image_metrics,
     compute_intensity_statistics,
@@ -21,6 +22,8 @@ from optics.image_utils import (
     prepare_intensity_for_display,
 )
 from optics.phase_utils import save_phase_hologram
+from optics.shifted_asm_patch import ShiftedASMPatchPropagator
+from optics.shifted_asm_patch_recompute import RecomputedPatchMSE
 from optics.tiled_shifted_asm_sequential import SequentialTiledShiftedAngularSpectrum
 
 
@@ -46,7 +49,25 @@ NUM_ITERS = 2000
 LR = 0.05
 
 TARGET_IMAGE_PATH = PROJECT_ROOT / "data" / "targets" / "pepper.tiff"
-OUTPUT_DIR = get_output_directory(PROJECT_ROOT, __file__)
+parser = argparse.ArgumentParser(description="Coherent full-screen tiled shifted ASM optimization")
+parser.add_argument("--gradient-mode", choices=("direct", "memory"), default="direct")
+parser.add_argument("--size", type=int, default=N)
+parser.add_argument("--tile-size", type=int, default=TILE_SIZE)
+parser.add_argument("--steps", type=int, default=NUM_ITERS)
+parser.add_argument("--seed", type=int, default=None)
+parser.add_argument("--output-dir", type=Path)
+args = parser.parse_args()
+N, TILE_SIZE, NUM_ITERS = args.size, args.tile_size, args.steps
+if N < 11 or TILE_SIZE < 1 or N % TILE_SIZE or NUM_ITERS < 1:
+    parser.error("size must be at least 11 and divisible by tile-size, and steps must be positive")
+memory_mode = args.gradient_mode == "memory"
+if memory_mode and not BANDLIMIT:
+    parser.error("memory mode requires band limiting")
+if args.seed is not None:
+    torch.manual_seed(args.seed)
+output_name = "inverseAwithtile_sequential_memory" if memory_mode else __file__
+OUTPUT_DIR = args.output_dir or get_output_directory(PROJECT_ROOT, output_name)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # -----------------------------------------------------------------------------
@@ -63,9 +84,9 @@ print(f"target_intensity: mean={target_intensity.mean():.6f}")
 
 
 # -----------------------------------------------------------------------------
-# 3. 逐次タイルShifted ASMによる1面伝搬 (Autograd)
+# 3. 逐次タイルShifted ASMによる1面伝搬
 # -----------------------------------------------------------------------------
-propagation = SequentialTiledShiftedAngularSpectrum(
+propagation_options = dict(
     field_size=N,
     tile_size=TILE_SIZE,
     wavelength=WAVELENGTH,
@@ -77,7 +98,12 @@ propagation = SequentialTiledShiftedAngularSpectrum(
     boundary_weight=BOUNDARY_WEIGHT,
     mask_delta_pixels=MASK_DELTA_PIXELS,
     nyquist_average=NYQUIST_AVERAGE,
-).to(DEVICE)
+)
+if memory_mode:
+    patch = ShiftedASMPatchPropagator(patch_size=TILE_SIZE, **propagation_options).to(DEVICE)
+    objective = RecomputedPatchMSE(patch, cache_base_transfer=True, memory_priority=True)
+else:
+    propagation = SequentialTiledShiftedAngularSpectrum(**propagation_options).to(DEVICE)
 
 
 # -----------------------------------------------------------------------------
@@ -93,7 +119,8 @@ log_amplitude = torch.nn.Parameter(
     torch.tensor(0.0, dtype=torch.float32, device=DEVICE)
 )
 
-optimizer = torch.optim.Adam([phi, log_amplitude], lr=LR)
+adam_fused = coherent_adam_uses_fused(args.gradient_mode, DEVICE)
+optimizer = torch.optim.Adam([phi, log_amplitude], lr=LR, fused=adam_fused or None)
 
 loss_history = []
 amplitude_history = []
@@ -103,16 +130,16 @@ amplitude_history = []
 # 5. 位相と振幅を同時最適化
 # -----------------------------------------------------------------------------
 for step in range(NUM_ITERS):
-    optimizer.zero_grad()
-
-    amplitude = torch.exp(log_amplitude)
-    field_at_slm = amplitude * torch.exp(1j * phi)
-
-    field_at_screen = propagation(field_at_slm)
-    screen_intensity = torch.abs(field_at_screen) ** 2
-    loss = mean_squared_error(target_intensity, screen_intensity)
-
-    loss.backward()
+    optimizer.zero_grad(set_to_none=True)
+    if memory_mode:
+        loss = objective.full_loss_backward(phi, log_amplitude, target_intensity)
+    else:
+        amplitude = torch.exp(log_amplitude)
+        field_at_slm = amplitude * torch.exp(1j * phi)
+        field_at_screen = propagation(field_at_slm)
+        screen_intensity = torch.abs(field_at_screen) ** 2
+        loss = mean_squared_error(target_intensity, screen_intensity)
+        loss.backward()
     optimizer.step()
 
     loss_history.append(loss.item())
@@ -131,9 +158,12 @@ for step in range(NUM_ITERS):
 # -----------------------------------------------------------------------------
 with torch.no_grad():
     final_amplitude = torch.exp(log_amplitude)
-    final_field_at_slm = final_amplitude * torch.exp(1j * phi)
-    final_field_at_screen = propagation(final_field_at_slm)
-    final_screen_intensity = torch.abs(final_field_at_screen) ** 2
+    if memory_mode:
+        final_screen_intensity = objective.full_intensity(phi, log_amplitude, target_intensity)
+    else:
+        final_field_at_slm = final_amplitude * torch.exp(1j * phi)
+        final_field_at_screen = propagation(final_field_at_slm)
+        final_screen_intensity = torch.abs(final_field_at_screen) ** 2
     final_loss = mean_squared_error(
         target_intensity, final_screen_intensity
     )
@@ -145,6 +175,24 @@ print(f"Final loss: {final_loss.item():.6f}")
 # -----------------------------------------------------------------------------
 # 7. 保存用データ
 # -----------------------------------------------------------------------------
+with (OUTPUT_DIR / "run_config.json").open("w", encoding="utf-8") as file:
+    json.dump({
+        **propagation_options,
+        "gradient_mode": args.gradient_mode,
+        "transfer_phase_dtype": "float32" if memory_mode else "float64",
+        "loss": "full-screen intensity MSE",
+        "optimizer_updates_per_iteration": 1,
+        "adam_fused": adam_fused,
+        "fft_backend": objective.adjoint_fft.backend(DEVICE) if memory_mode else "torch",
+        "device": DEVICE,
+        "torch_version": str(torch.__version__),
+        "cuda_version": torch.version.cuda,
+        "steps": NUM_ITERS,
+        "learning_rate": LR,
+        "phase_seed": args.seed,
+        "target": str(TARGET_IMAGE_PATH),
+    }, file, indent=2)
+
 target_np = target_intensity.detach().cpu().numpy()
 recon_np = final_screen_intensity.detach().cpu().numpy()
 

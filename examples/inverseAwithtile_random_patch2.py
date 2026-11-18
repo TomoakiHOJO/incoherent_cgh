@@ -91,6 +91,8 @@ def main(*, gradient_mode: str = "direct") -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gradient-mode", choices=("direct", "recompute", "recompute-base-cache"), default="direct",
-                        help="recompute processes one tile graph at a time; recompute-base-cache also reuses H0")
+    parser.add_argument(
+        "--gradient-mode", choices=experiment.GRADIENT_MODES, default="direct",
+        help="memory: tile adjoint with H0 only; speed: direct autograd with cached transfers",
+    )
     main(gradient_mode=parser.parse_args().gradient_mode)

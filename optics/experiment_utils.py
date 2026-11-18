@@ -1,6 +1,13 @@
-"""実験スクリプトの出力先を管理する共通関数。"""
+"""実験スクリプトの共通設定と出力先。"""
 
 from pathlib import Path
+
+import torch
+
+
+def coherent_adam_uses_fused(gradient_mode: str, device: torch.device | str) -> bool:
+    """Use fused Adam for the coherent memory-priority CUDA runs."""
+    return gradient_mode == "memory" and torch.device(device).type == "cuda"
 
 
 def get_output_directory(
