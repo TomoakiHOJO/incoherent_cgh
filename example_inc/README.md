@@ -124,7 +124,7 @@ Adam書き込みを計測します。全画面の最適化更新回数として�
   --size 16384 --tile-size 1024 --output outputs_inc/tilewise_adam/n16384_t1024.json
 ```
 
-### 全画面GPU勾配を使わない方式比較
+### GPU勾配の保持方法を含む方式比較
 
 ```bash
 .venv/bin/python example_inc/benchmark_tilewise_cgh.py outputs_inc/tilewise_cgh_comparison
@@ -132,9 +132,12 @@ Adam書き込みを計測します。全画面の最適化更新回数として�
 
 コヒーレントでは通常ASMとC方式、インコヒーレントでは (通常ASM, 通常ASM)、
 (通常ASM, C方式)、(全タイル, C方式) を比較します。コヒーレントでは各タイルの
-完成勾配をすぐにAdamのモーメントに反映します。インコヒーレントでは全波面の
-実数部分勾配をCPU側に積算し、GPUにはAdam適用時に1タイルずつ戻します。
-GPUピークにCPUの勾配配列は含まず、計算時間には勾配の転送を含めます。
+完成勾配をすぐにAdamのモーメントに反映します。
+インコヒーレントの通常ASM／通常ASMでは振幅・位相の実数勾配を実行デバイス上に積算します。
+全波面の寄与を積算してからAdamを1回更新します。GPUピークには勾配2枚を含みます。
+混合・タイル経路の従来ベンチマークはCPU側の積算を維持します。
+IncoherentTilewiseUpdateのgradient_storageでdeviceまたはhostを明示できます。
+SSD版は別の実装で、勾配もSSDファイルに積算します。
 
 ### パッチ伝播の伝達関数共有
 
@@ -236,3 +239,49 @@ Z1には `target_minus_full_asm.npy` の別名も保存します。
 共通処理は `optics/incoherent.py` と `optics/incoherent_experiment.py` に置いています。
 過去の実験は距離表記のみ移行し、元の設定は `run_config_legacy.json` に保存しています。
 実装時の小規模確認結果 `outputs_inc/validation/inverse_asm_smoke/` は通常の実験結果と区別しています。
+
+
+### SSD退避付きの通常ASM
+
+`benchmark_ssd_asm.py` は、1スクリーンのインコヒーレント逆設計で
+`(Zh, Z1) = (ASM, ASM)` のGPUピークを比較します。
+
+```bash
+.venv/bin/python example_inc/benchmark_ssd_asm.py /tmp/ssd-asm-results
+```
+
+SSD版はホログラム、ターゲット、強度残差、複素波面、勾配、Adam状態を
+ローカルのファイルに置きます。FFTとIFFTは2倍パディングした全画面をそれぞれ
+1回の二次元cuFFTで変換します。伝達関数は乗算時に小さな帯ごとに生成します。
+この実験のTは波面乱数・Adam用タイルとホスト転送の粒度です。伝播のFFTサイズは2Nです。
+各更新で全波面分の勾配を積算してから、一度だけAdamを実行します。
+
+`--case N T` で条件を追加指定し、`--wavefronts` で1更新あたりの波面数を
+変更できます。既定は1波面・1更新です。`--ssd-only` でSSD版だけを測れます。
+作業ファイルは既定でローカルの `/tmp` に置かれ、各条件の計測後に削除されます。
+OSのページキャッシュを使います。各ステージの計測には、ステージ出力の
+書き戻し・フラッシュを含めます。
+
+
+`benchmark_ssd_cgh.py` はSSD版の4条件を同じ入力で比較します。コヒーレントは
+通常ASMとC方式、インコヒーレントは通常ASM／通常ASMと全タイル／C方式です。
+
+```bash
+.venv/bin/python example_inc/benchmark_ssd_cgh.py /tmp/ssd-cgh-results
+```
+
+C方式ではソフトマスクが全周波数で厳密に0となるタイル対だけを除外します。
+全タイル／C方式の `Zh` は、選んだ出力パッチへ寄与する全入力タイルから
+位相面の場を合成します。すでにAdam状態を持つタイルは、その更新での勾配が
+0の場合もモーメントの減衰とパラメータ更新を行います。
+
+`--case 32768 1024` で大規模条件を指定できます。全画面FFTの複素バッファ
+1枚が物理VRAM以上の場合、通常ASMの条件は容量判定結果を出力し、C方式は
+タイル単位の二次元FFTで1更新を試します。
+
+
+`--method inc_tiled_c_paired` は、全タイル／C方式で、逆伝播中に振幅面と
+位相面の1組に対する再伝播・随伴を続けて行います。入射乱数タイルとその組の
+伝達関数を共有し、従来と同じ回数の二次元FFTを実行します。
+ホログラム・勾配・Adam状態のSSD退避、出力パッチごとの損失、Adamの更新順序は共通です。
+`--method inc_tiled_c --method inc_tiled_c_paired --repeats 3` で比較できます。

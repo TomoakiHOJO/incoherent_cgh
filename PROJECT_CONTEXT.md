@@ -95,10 +95,34 @@ Accumulate all wavefront and screen contributions before performing one Adam
 update per iteration. Averaging separate batch MSEs or updating Adam per batch
 would change the optimization procedure.
 
-The current incoherent implementation retains whole wavefronts, holograms, and
-cached tile transfer functions; it is not an out-of-core implementation.
-Sequential execution alone also does not guarantee tile-sized training memory,
-because automatic differentiation can retain intermediate data until backward.
+The general inverse-experiment paths and the dedicated memory benchmarks have
+separate execution policies. Sequential execution alone does not guarantee
+tile-sized training memory: direct autograd may retain intermediate data until
+backward. `IncoherentTilewiseUpdate` uses manual propagation adjoints and now
+accumulates real hologram gradients on the execution device by default;
+`gradient_storage="host"` remains an explicit alternative. The original
+`benchmark_tilewise_cgh.py` selects device accumulation for ASM/ASM and retains
+host accumulation for its mixed/tiled comparisons; saved metadata records this.
+
+Dedicated SSD-backed updates are implemented in `optics/ssd_asm.py` and
+`optics/ssd_tilewise_cgh.py`, with entry points in
+`example_inc/benchmark_ssd_asm.py` and `example_inc/benchmark_ssd_cgh.py`.
+They use local file-backed arrays for holograms, targets, gradients, Adam states,
+and full ASM intermediate fields. All wavefront contributions are accumulated
+before one Adam update. Random wavefront tiles are regenerated on the execution
+device from replayed seeds. Full ASM still uses ordinary whole-grid padded 2D
+FFTs; no row/column FFT decomposition is used. Shifted ASM reuses the existing
+in-place tile kernels and omits only tile pairs outside the conservative support
+of the soft mask. The optional paired backward reuses each tile pair's transfer
+and illumination for its recomputation and adjoint. These SSD implementations
+are separate from the existing inverse-experiment memory/speed modes.
+
+SSD benchmark timings include file transfers and stage-output flushes, with OS
+page caching enabled. Their defaults are one wavefront, one update and no
+warmup; use `--wavefronts 30` and `--repeats` on the four-method benchmark when
+comparing the later 30-wavefront experiments. Report these settings separately
+from warmup-based resident benchmarks and distinguish allocated, reserved, and
+FFT workspace memory.
 
 ## Current reference experiment conditions
 

@@ -23,19 +23,25 @@ class StreamedIncoherentPatches:
             return None
         return cls(model.ph, screens, patches)
 
-    def __init__(self, zh, screens, patches):
+    def __init__(self, zh, screens, patches, *, input_tiles=None):
         self.zh = zh
         self.screens = screens
         self.patches = patches
         self.shape = (zh.tile_size, zh.tile_size)
+        self._input_tiles = input_tiles
         for label, origin in patches.items():
             screen = screens[label]
             _validate_geometry(screen.field_size, screen.tile_size, screen.patch_size,
                                *origin, allow_partial=True)
 
+    def _inputs(self, propagator, output_origin):
+        if self._input_tiles is not None:
+            return self._input_tiles(propagator, output_origin)
+        return zip(propagator.origins, propagator.windows)
+
     def _phase_input(self, amplitude, wave, phase_origin):
         field = amplitude.new_zeros(self.shape, dtype=torch.promote_types(wave.dtype, amplitude.dtype))
-        for input_origin, window in zip(self.zh.origins, self.zh.windows):
+        for input_origin, window in self._inputs(self.zh, phase_origin):
             input_tile = wave[window]
             if isinstance(wave, torch.Tensor) or input_tile.dtype != field.dtype:
                 input_tile = input_tile * amplitude[window]
@@ -47,7 +53,7 @@ class StreamedIncoherentPatches:
 
     def _output_field(self, amplitude, phase, wave, screen, origin):
         output = amplitude.new_zeros(self.shape, dtype=torch.promote_types(wave.dtype, amplitude.dtype))
-        for phase_origin, window in zip(self.zh.origins, self.zh.windows):
+        for phase_origin, window in self._inputs(screen, origin):
             field = self._phase_input(amplitude, wave, phase_origin)
             field.mul_(torch.exp(1j * phase[window]))
             output.add_(screen.tile_pair(field, phase_origin, origin))
@@ -77,7 +83,7 @@ class StreamedIncoherentPatches:
             output = self._output_field(amplitude, phase, wave, screen, origin)
             # dL/dU in PyTorch's real-complex convention, for mean intensity.
             output.mul_(residuals[label]).mul_(2 / count)
-            for phase_origin, window in zip(self.zh.origins, self.zh.windows):
+            for phase_origin, window in self._inputs(screen, origin):
                 grad = screen.tile_pair(output, phase_origin, origin, adjoint=True)
                 field = self._phase_input(amplitude, wave, phase_origin)
                 modulation = torch.exp(1j * phase[window])
@@ -89,7 +95,7 @@ class StreamedIncoherentPatches:
                 modulation.imag.neg_()
                 grad.mul_(modulation)
                 del modulation
-                for input_origin, input_window in zip(self.zh.origins, self.zh.windows):
+                for input_origin, input_window in self._inputs(self.zh, phase_origin):
                     contribution = self.zh.tile_pair(grad, input_origin, phase_origin, adjoint=True)
                     # Re(conj(w) * contribution) = Re(w * conj(contribution)).
                     contribution.imag.neg_()
@@ -97,4 +103,33 @@ class StreamedIncoherentPatches:
                     add(0, input_window, contribution.real)
                     del contribution
                 del grad
+            del output
+
+    @torch.no_grad()
+    def accumulate_paired(self, amplitude, phase, wave, residuals, count, *, add):
+        """Recompute each input pair and apply its adjoint before releasing the tile."""
+        for label, screen in self.screens.items():
+            origin = self.patches[label]
+            output = self._output_field(amplitude, phase, wave, screen, origin)
+            output.mul_(residuals[label]).mul_(2 / count)
+            for phase_origin, window in self._inputs(screen, origin):
+                gradient = screen.tile_pair(output, phase_origin, origin, adjoint=True)
+                gradient.mul_(torch.exp(-1j * phase[window]))
+                field = torch.zeros_like(gradient)
+                for input_origin, input_window in self._inputs(self.zh, phase_origin):
+                    illumination = wave[input_window]
+                    contribution = self.zh.add_pair_forward_and_adjoint(
+                        field, illumination * amplitude[input_window], gradient,
+                        input_origin, phase_origin,
+                    )
+                    contribution.imag.neg_()
+                    contribution.mul_(illumination)
+                    add(0, input_window, contribution.real)
+                    del illumination, contribution
+
+                # Re(conj(g) * i*v) = Im(conj(v) * g).
+                field.imag.neg_()
+                field.mul_(gradient)
+                add(1, window, field.imag)
+                del field, gradient
             del output

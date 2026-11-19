@@ -112,8 +112,13 @@ class CoherentTilewiseUpdate:
 
 
 class IncoherentTilewiseUpdate:
-    """Stream partial real gradients to host and apply their Adam moments by tile."""
-    def __init__(self, amplitude, phase, target, tile, zh_method, z1_method):
+    """Accumulate real gradients on the selected device, then apply one Adam update."""
+    def __init__(self, amplitude, phase, target, tile, zh_method, z1_method, *,
+                 gradient_storage="device"):
+        if gradient_storage not in ("device", "host"):
+            raise ValueError("gradient_storage must be device or host")
+        self.gradient_storage = gradient_storage
+        self.gradient_device = amplitude.device if gradient_storage == "device" else torch.device("cpu")
         self.amplitude, self.phase, self.target = amplitude, phase, target
         self.tile = tile
         n, device = phase.shape[0], phase.device
@@ -160,11 +165,13 @@ class IncoherentTilewiseUpdate:
 
     @torch.no_grad()
     def backward(self, origin, source, residual):
-        host = tuple(torch.zeros(p.shape, dtype=p.dtype, device="cpu")
-                     for p in (self.amplitude, self.phase))
+        gradients = tuple(
+            torch.zeros_like(p, device=self.gradient_device)
+            for p in (self.amplitude, self.phase)
+        )
 
         def add(index, window, value):
-            host[index][window].add_(value.cpu())
+            gradients[index][window].add_(value.to(self.gradient_device))
 
         for (wave,) in source.batches(1, self.phase.device):
             if self.stream is not None:
@@ -189,11 +196,11 @@ class IncoherentTilewiseUpdate:
                     add(0, window, (amplitude_gradient[window].conj() * full_wave[window]).real)
                 del full_wave, amplitude_gradient
             del wave
-        return host
+        return gradients
 
     @torch.no_grad()
-    def update(self, host):
-        for index, gradient in enumerate(host):
+    def update(self, gradients):
+        for index, gradient in enumerate(gradients):
             for window in self.windows:
                 self.adam.moment(index, window, gradient[window].to(self.phase.device))
         self.adam.apply(project=True)

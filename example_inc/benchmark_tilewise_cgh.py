@@ -34,7 +34,10 @@ def make(n,t,mode,device):
     if len(MODES[mode]) == 1:
         alpha = torch.zeros((),dtype=torch.float32,device=device)
         return CoherentTilewiseUpdate(phase,alpha,target,t,*MODES[mode])
-    return IncoherentTilewiseUpdate(torch.ones_like(phase),phase,target,t,*MODES[mode])
+    return IncoherentTilewiseUpdate(
+        torch.ones_like(phase),phase,target,t,*MODES[mode],
+        gradient_storage="device" if mode == "inc_asm_asm" else "host",
+    )
 
 
 def run(n,t,mode):
@@ -65,10 +68,10 @@ def run(n,t,mode):
         else:
             source=RandomTiledWavefrontReplay(M,n,generator,tile_size=t,generate_on_device=True)
             loss,residual=measure(model.forward,origin,source)
-            host=measure(model.backward,origin,source,residual)
+            gradients=measure(model.backward,origin,source,residual)
             del residual
-            measure(model.update,host)
-            del host
+            measure(model.update,gradients)
+            del gradients
         if step>=WARMUP:
             rows.append(dict(n=n,t=t,method=mode,step=step+1,loss=loss.item(),
                 forward_ms=stage_ms[0],backward_ms=stage_ms[1],adam_ms=stage_ms[2],
@@ -168,9 +171,9 @@ def main(output):
          wavefront_mode="same per-tile seed scheme on the execution device; assembled for full Zh",
          target="pepper.tiff, red, max normalized",seed_repetitions=1,updates=UPDATES,warmups=WARMUP,
          optimizer="same Adam coefficients; coherent lr=.02, incoherent lr=.05; deferred final parameter sweep",
-         optimizer_storage="coherent updates moments as each tile gradient completes; incoherent accumulates real gradients in host RAM",
-         peak="torch CUDA allocated stats; CPU gradient arrays excluded; full ASM field buffers retained",
-         timing="synchronized wall time per stage; coherent backward includes moment writes; incoherent includes host transfers")
+         optimizer_storage="coherent updates moments as each tile gradient completes; incoherent ASM/ASM accumulates real gradients on device; mixed/tiled modes retain host accumulation",
+         peak="torch CUDA allocated stats; all device gradient arrays included; host arrays for mixed/tiled modes excluded; full ASM field buffers retained",
+         timing="synchronized wall time per stage; coherent backward includes moment writes; incoherent ASM/ASM has no host gradient transfers; mixed/tiled modes include host transfers")
     (output/"tilewise_adam_comparison.json").write_text(json.dumps(dict(config=meta,validation=validation,cases=cases),indent=2)+"\n")
     rows=[r for case in cases for r in case["rows"]]
     with (output/"tilewise_adam_updates.csv").open("w",newline="") as stream:

@@ -71,6 +71,14 @@ class IncoherentTilePropagation(ShiftedASMPatchPropagator):
             return owned_tile_adjoint_inplace(value, transfer, self.crop, self.fft)
         return propagate_inplace(value, transfer, self.crop, self.fft)
 
+    def add_pair_forward_and_adjoint(self, forward_sum, value, gradient,
+                                     input_origin, output_origin):
+        """Accumulate one forward contribution and reuse its transfer in the adjoint."""
+        shift = (output_origin[0] - input_origin[0], output_origin[1] - input_origin[1])
+        transfer = self._transfer(shift, value)
+        forward_sum.add_(propagate_inplace(value, transfer, self.crop, self.fft))
+        return owned_tile_adjoint_inplace(gradient, transfer, self.crop, self.fft)
+
     def sequential(self, value, origin, *, adjoint=False):
         n = self.tile_size
         shape = (self.field_size,)*2 if adjoint or origin is None else (n, n)
