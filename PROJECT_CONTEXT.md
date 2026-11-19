@@ -124,6 +124,34 @@ comparing the later 30-wavefront experiments. Report these settings separately
 from warmup-based resident benchmarks and distinguish allocated, reserved, and
 FFT workspace memory.
 
+### Planned comparison of GPU-resident ASM and shifted ASM memory
+
+As of 2026-11-19, the active comparison direction does not use SSD offloading
+for conventional ASM. Existing SSD implementations remain historical/separate
+paths. The proposed reimplementation policy is recorded in
+[docs/asm_memory_comparison_policy.md](docs/asm_memory_comparison_policy.md).
+It keeps both methods' holograms, targets, Adam states, and gradient accumulators
+on the GPU; matches transfer-cache lifetime and wavefront regeneration policy;
+and reports total peak memory alongside the peak after subtracting explicitly
+defined common arrays. The primary adjusted metric subtracts all nine common
+float32 planes, including both full-screen gradient accumulators. Both gradients
+must be complete before tilewise Adam moment updates; parameter updates follow
+the moment sweep. Gradient arrays remain allocated for reuse across iterations.
+Transfer caches remain part of method-specific memory.
+The planned resident shifted-ASM comparison enables conservative zero-transfer
+tile-pair skipping at both Zh and Z1, reusing the SSD path's support-bound logic
+without SSD offloading. Only provably zero contributions may be omitted; forward,
+recompute, and adjoint paths must agree, and zero-gradient Adam updates still run.
+An additional SSD-offloaded configuration is planned for shifted ASM only.
+It stores all nine full-screen float32 arrays (amplitude, phase, target, both
+gradients, and four Adam states) on local SSD and transfers only tiles to the
+GPU. It matches the resident shifted-ASM optical, replay, pruning, and update
+policies; gradients complete before the moment sweep and subsequent parameter
+sweep. Transfer caches stay on the GPU. The SSD configuration reports its actual
+GPU peak without subtracting the nine arrays that are already offloaded.
+This policy is a specification for future implementation, not a completed
+benchmark or measured memory result.
+
 ## Current reference experiment conditions
 
 These conditions describe the initial incoherent reference experiments, not
