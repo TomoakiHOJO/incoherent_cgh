@@ -57,11 +57,12 @@ class IncoherentShiftedInverseTest(unittest.TestCase):
     def test_training_matches_full_batch_adam_and_method2_replays_saved_pair(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            # Exact saved-array replay below compares one backend, not CPU/CUDA rounding.
             args = experiment.parse_args([
                 "--size", "16", "--tile-size", "8", "--steps", "3", "--train-wavefronts", "5",
                 "--train-batch-size", "2", "--eval-wavefronts", "5", "--eval-batch-size", "2",
                 "--mask-delta-pixels", "1", "--zh", "0.0001", "--z1", "0.0002", "--seed", "17",
-                "--reference-pad-factor", "3",
+                "--reference-pad-factor", "3", "--device", "cpu",
             ])
             # 独立な通常の全波面autograd + Adamで3回更新したものを対照にする。
             model = IncoherentTiledTwoHologram(16, 8, args.wavelength, args.pitch, args.zh, args.z1,
@@ -93,7 +94,7 @@ class IncoherentShiftedInverseTest(unittest.TestCase):
             forward_args = forward.parse_args([
                 "--data-dir", str(output), "--tile-size", "8", "--mask-delta-pixels", "1",
                 "--zh", str(args.zh), "--z1", str(args.z1),
-                "--batch-size", "2", "--output-dir", str(root / "replay"),
+                "--batch-size", "2", "--device", "cpu", "--output-dir", str(root / "replay"),
             ])
             with contextlib.redirect_stdout(io.StringIO()):
                 forward.run(forward_args)

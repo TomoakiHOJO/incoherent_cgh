@@ -12,11 +12,13 @@ class SubsampledIncoherentPropagation(nn.Module):
     """Coherently sum spectra before IFFT, sharing the ordinary tile transfers."""
 
     def __init__(self, field_size, tile_size, wavelength, pitch, zh, z1, *,
-                 transfer_phase_dtype=torch.float32):
+                 transfer_phase_dtype=torch.float32, mask_type="soft",
+                 mask_delta_pixels=16., boundary_weight=.5, nyquist_average=True):
         super().__init__()
         options = dict(field_size=field_size, tile_size=tile_size, wavelength=wavelength,
-                       pitch=pitch, pad_factor=2, bandlimit=True, mask_type="soft",
-                       mask_delta_pixels=16., nyquist_average=True)
+                       pitch=pitch, pad_factor=2, bandlimit=True, mask_type=mask_type,
+                       mask_delta_pixels=mask_delta_pixels, boundary_weight=boundary_weight,
+                       nyquist_average=nyquist_average)
         self.zh = IncoherentTilePropagation(execution_mode="speed", z=zh,
                                             transfer_phase_dtype=transfer_phase_dtype, **options)
         self.screen = IncoherentTilePropagation(execution_mode="speed", z=z1,

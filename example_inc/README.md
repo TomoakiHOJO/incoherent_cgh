@@ -126,6 +126,11 @@ Adam書き込みを計測します。全画面の最適化更新回数として�
 
 ### GPU勾配の保持方法を含む方式比較
 
+共通9枚と観測領域を厳密にそろえる新しい比較は
+`benchmark_matched_asm_memory.py`を使います。
+[実行方法・保持配列・更新順序](../docs/asm_memory_comparison_implementation.md)を参照してください。
+以下の従来ベンチマークとは条件を区別します。
+
 ```bash
 .venv/bin/python example_inc/benchmark_tilewise_cgh.py outputs_inc/tilewise_cgh_comparison
 ```
@@ -285,3 +290,154 @@ C方式ではソフトマスクが全周波数で厳密に0となるタイル対
 伝達関数を共有し、従来と同じ回数の二次元FFTを実行します。
 ホログラム・勾配・Adam状態のSSD退避、出力パッチごとの損失、Adamの更新順序は共通です。
 `--method inc_tiled_c --method inc_tiled_c_paired --repeats 3` で比較できます。
+
+
+### Absolute tile length versus image resolution (2026-11-24)
+
+`compare_tile_length_resolution.py` repeats the T/4-mask accuracy study at a configurable N.
+It trains a fresh full ASM/ASM baseline and a full shifted/shifted model at each T,
+using manual gradients, 30 wavefronts per update, 2,000 cosine-decayed Adam updates,
+and common independent 300-wavefront full-ASM reconstruction. Wavefront FFT chunking
+retains cropped fields and preserves one loss of the global mean intensity.
+It is an accuracy/speed path, not a minimum-memory benchmark.
+
+```bash
+.venv/bin/python example_inc/compare_tile_length_resolution.py \
+  outputs_inc/2026-11-24_tile_length_absolute_vs_relative_N1024 \
+  --n 1024 --tiles 64 32 16 --updates 2000 --batch 4 --eval-every 200
+.venv/bin/python example_inc/report_tile_length_resolution.py \
+  outputs_inc/2026-11-24_tile_length_absolute_vs_relative_N1024 --initial-diagnostics
+```
+
+The report distinguishes new N=1024 results from historical N=256 data.
+Scalar brightness fits are diagnostics only and never affect training or primary MSE.
+Changing N at fixed pixel pitch also changes the physical aperture; no universal
+absolute T threshold should be inferred from only these two resolutions.
+
+
+### Phase-plane intensity correction and independent-product loss (2026-11-24)
+
+`study_phase_intensity_losses.py` adds a separate ordinary-ASM/autograd accuracy
+experiment. It preserves the historical 16/k MSE experiment and reuses its saved
+seed42 results, with a CUDA replay check. The two new modes are `pair_mse` and
+`pair_cross`, implemented in `optics/incoherent_phase_estimators.py`.
+The latter uses independent mask streams and independent 15-wavefront streams,
+shares both hologram parameters, and differentiates both residual branches.
+Corrected estimates and losses are never clamped or replaced by absolute values.
+At k=16 the pair estimator simplifies exactly to the conventional full-field path.
+
+```bash
+.venv/bin/python diagnostics/validate_phase_intensity_estimators.py /tmp/phase_intensity_validation.json
+.venv/bin/python -m pytest tests/test_incoherent_phase_estimators.py tests/test_incoherent_sampling_moments.py -q
+.venv/bin/python example_inc/study_phase_intensity_losses.py \
+  outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study \
+  --prepare --methods pair_mse pair_cross
+.venv/bin/python diagnostics/probe_phase_estimator_variance.py \
+  outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study/variance_diagnostic.json
+.venv/bin/python example_inc/report_phase_intensity_losses.py \
+  outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study
+```
+
+The production study uses N=256,T=64,30 illumination wavefronts per update,
+300 common evaluation wavefronts, and 32000/k updates for k=16,8,4,2.
+The user chose seed42 only. Completed cases are reused on restart; local `_checkpoints/`
+can resume an interrupted case and must not be copied to final Drive deliverables.
+Historical condition-specific times are unavailable. A measured short-update
+resource probe supplies an explicitly labelled time-axis proxy for those curves.
+New runs save actual training time separately from evaluation/probe/serialization.
+Mask appearances, per-update unions, and wavefront-weighted optical tile uses are
+separate counters; all parameter planes still receive the global Adam update.
+### Residual-product wavefront-count follow-up
+
+To compare 50 independent waves per branch with the original 15+15 study,
+keep the optical model and update budgets unchanged and write to an independent
+subdirectory of the original experiment. This command runs only k=8 and k=4:
+
+```sh
+.venv/bin/python example_inc/study_phase_intensity_losses.py \
+  outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study/experiment3_pair_cross/wavefronts50_study \
+  --methods pair_cross --counts 8 4 --cross-group-wavefronts 50
+.venv/bin/python example_inc/report_phase_cross_wavefront_followup.py \
+  outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study
+```
+
+The report validates unchanged mask sequences, full-screen 300-wavefront metrics,
+100-wavefront propagation counts and stored arrays before preparing the added
+comparison slides. The original 15+15 optimization results are preserved.
+
+## U-statistic study: one-command background pipeline
+
+Run `.venv/bin/python example_inc/study_phase_u_statistic.py outputs_inc/2026-11-24_u_statistic_phase_thinning`. Add `--preflight-only` for numerical tests and a 100-wavefront GPU forward/backward check only.
+
+The pipeline uses k=4 and only two new long optimizations (30 waves/8000 updates; 100 waves/2400 updates). All masks are independent per wavefront. Both cases retain the historical 8000-update cosine horizon. It reuses saved I/II/III data, including the III_B metric at2400 updates, and explicitly labels the unavailable2400-update III_B hologram snapshot.
+
+`status.json`, per-condition `progress.json` and `run.log` record progress. The same command resumes checkpoints; completed conditions and the 16-trial diagnostic are skipped. Final CSV, figures, holograms and a report are produced automatically. Only final files are copied through the active Windows G: mount. `drive_copy_status.json` distinguishes local SHA256 verification from cloud synchronization, which the background process cannot independently verify.
+
+### Extend the 100-wavefront U condition to 8000 updates
+
+`.venv/bin/python example_inc/extend_phase_u_statistic.py outputs_inc/2026-11-24_u_statistic_phase_thinning` restores the2250-update checkpoint into a separate `extended_100_wavefronts_8000` subfolder, verifies replay against the saved2400-update holograms and image, and continues the same8000-update cosine schedule. The original2400-update budget result is preserved. Final figures compare with the saved100-wavefront residual-product run at8000 updates. The same command resumes interruptions; checkpoint and status files stay local.
+
+### M=50 U statistic: amplitude, phase and joint tile thinning
+
+Run `.venv/bin/python example_inc/study_two_plane_u50.py outputs_inc/2026-11-24_u_statistic_50waves_plane_thinning`. `--profile-only` runs only the short equivalent-batch GPU speed/gradient check. The production run reuses saved profiles, resumes checkpoints, skips completed cases, generates final images/CSV and copies final outputs to Drive.
+
+Only the amplitude plane or only the phase plane is reduced to4 of16 tiles for8000 updates; both are independently reduced to4 tiles for32000 updates. Each update has50 independent wave/mask samples and one U-loss/Adam update. LR starts at.05 and follows cosine decay over each case budget. The two-plane intensity correction is the tensor product of the single-plane inclusion probabilities; it uses all16 selected tile-pair contributions per wave. This is not the earlier scalar16x correction.
+
+`speed_profile.json` records equivalent amplitude batch sizes and selects the fastest measured fit without changing any spatial FFT, optical model, wavefront count, or correction. Full-hologram evaluation uses300 fixed independent waves. Images are generated after all cases finish; `status.json`, case `progress.json` and `run.log` record automatic progress.
+
+### Both-plane U statistic, 8 retained tiles (2026-11-24)
+
+```bash
+.venv/bin/python -u example_inc/study_two_plane_u50.py outputs_inc/2026-11-24_u_statistic_50waves_both_k8 --k 8 --cases both_planes --updates 8000
+```
+
+Retains 8/16 tiles independently at each plane, separately for every incident
+wave; uses the same 50-sample U loss and common 300-wave full-hologram ASM
+assessment. Inclusion coefficients are alpha=2 and beta=30/7 at each plane.
+For this condition, exact activation checkpointing with fixed masks/waves
+avoids exceeding physical VRAM. A short profile chooses equivalent amplitude and incident-wave batch sizes
+(5, 10 or 20 waves per recompute batch); all 50 estimates are combined before the U loss
+and a single Adam update. Recompute forward operations are counted separately
+and included in cumulative propagation counts and training time. Default k=4
+experiments are unchanged. Resume with the same command; old output directories
+cannot be reused for different k, case selection, or update budgets.
+
+### U50 thinning with shifted ASM training
+
+The existing U50 runner now supports `--propagation shifted`; defaults retain
+ordinary ASM. Both Zh and Z1 use the existing cached selected-tile shifted ASM
+speed implementation. This reconstructs the full screen, not a C-method
+output-patch sample. With N=256 and T=64, the default soft-mask half-width is
+16=T/4 (boundary0.5, Nyquist averaging, tile padding2, transfer phase float32).
+Selection masks and U-statistic corrections are unchanged. Assessment always
+uses ordinary ASM/ASM, all learned hologram tiles, and the common300 held-out
+wavefronts. Counts record full-field stage applications, not individual tile
+FFTs; shifted and ordinary stage counts are not equal computational costs.
+
+From the repository root, with the project virtual environment active:
+
+```bash
+python -u example_inc/study_two_plane_u50.py \
+  outputs_inc/2026-11-24_u50_shifted_both_k8 \
+  --propagation shifted --k 8 --cases both_planes --updates 8000 \
+  --wave-batch 1 --amplitude-batch 8 --shifted-fft-batch 16
+```
+
+This uses50 independent mask/wave samples per update,8/16 retained tiles at each
+plane,0.05-to-zero cosine Adam, and exactly one update after the global U loss.
+Wave batching uses exact activation checkpointing, reusing fixed masks/waves;
+it does not average per-batch losses. A startup warmup/timing profile records
+actual speed and memory. The internal FFT batch option splits only leading
+source tiles without changing the optical model. Omit fixed batch flags to profile
+several equivalent shifted batch sizes automatically. For single-plane k4 runs,
+use `--k 4 --cases amplitude_only phase_only --updates 8000` and a new output
+folder (omit `--amplitude-batch 8`). Both-k4 reproduces the earlier32000-update
+budget with `--k 4 --cases both_planes --updates 32000`.
+
+Progress is written every50 updates (and the final update), checkpoints every250.
+Run the identical command to resume the last checkpoint. Use a new output folder
+when changing propagation, masks, or execution settings. Figures/raw results are
+saved locally and then copied to the mounted Drive destination using the existing
+mechanism; background copying alone does not verify cloud completion.
+`--no-drive-copy` requests local-only output. `--profile-only` runs the short
+startup timing without the main optimization.

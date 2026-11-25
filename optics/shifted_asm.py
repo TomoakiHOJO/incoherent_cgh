@@ -79,6 +79,7 @@ def shifted_asm_bandlimit_mask(
     mask_delta_pixels: float = 16.0,
     nyquist_average: bool = False,
     _reuse_workspace: bool = False,
+    _integer_shifts_validated: bool = False,
 ) -> torch.Tensor:
     """Return phase-gradient band-limit amplitude weights.
 
@@ -108,6 +109,8 @@ def shifted_asm_bandlimit_mask(
     opt-in rule requires integer-pixel shifts, for which the transfer phase
     agrees at equivalent endpoints. Odd FFT grids have no Nyquist bin and
     are unchanged. False (the default) retains the original arithmetic.
+    ``_integer_shifts_validated`` is an internal vectorization hook: callers
+    must first guarantee integer-pixel shifts, e.g. an integer tile lattice.
     """
     if FX.ndim != 2 or FX.shape != FY.shape or FX.shape[0] != FX.shape[1]:
         raise ValueError("FX and FY must be square 2D tensors of equal shape")
@@ -117,7 +120,7 @@ def shifted_asm_bandlimit_mask(
         mask_type, boundary_weight, mask_delta_pixels,
         nyquist_average=nyquist_average,
     )
-    if nyquist_average and FX.shape[0] % 2 == 0:
+    if nyquist_average and FX.shape[0] % 2 == 0 and not _integer_shifts_validated:
         for shift in (shift_x, shift_y):
             pixels = shift / pitch
             if not math.isfinite(pixels) or not math.isclose(
