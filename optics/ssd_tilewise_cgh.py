@@ -1,7 +1,6 @@
 """SSD-backed CGH updates using the existing in-place 2D propagation kernels."""
 
 from itertools import product
-import math
 from weakref import proxy
 
 import numpy as np
@@ -12,33 +11,7 @@ from optics.incoherent_tile_propagation import IncoherentTilePropagation
 from optics.incoherent_tilewise_adam import apply_adam_tile, update_adam_moments
 from optics.ssd_asm import SSDAngularSpectrum
 from optics.tilewise_cgh import optics_options, window_at
-
-
-def supported_inputs(propagator, origin):
-    """Cull only pairs whose soft band-limit is identically zero.
-
-    At every admissible frequency and Nyquist alias, |fx| and |fy| are at
-    most 1/(2*pitch). Bounding |z*fx/fz| and |z*fy/fz| gives a conservative
-    rectangular bound on supported shifts. The extra pixel covers rounding.
-    """
-    pitch = propagator.pitch
-    nyquist = 0.5 / pitch
-    minimum_fz_sq = propagator.wavelength**(-2) - 2 * nyquist**2
-    if propagator.mask_type != "soft" or not propagator.bandlimit or minimum_fz_sq <= 0:
-        return zip(propagator.origins, propagator.windows)
-
-    radius = math.ceil(
-        propagator.fft_size / 2 + propagator.mask_delta_pixels
-        + propagator.z * nyquist / (math.sqrt(minimum_fz_sq) * pitch) + 1
-    )
-    tile = propagator.tile_size
-
-    def grid(center):
-        first = max(0, math.ceil((center - radius) / tile) * tile)
-        last = min(propagator.field_size - tile, center + radius)
-        return range(first, last + 1, tile)
-
-    return ((pair, window_at(pair, tile)) for pair in product(grid(origin[0]), grid(origin[1])))
+from optics.tile_support import supported_inputs
 
 
 class _DiskParameter:

@@ -9,6 +9,28 @@ from optics.propagation import AngularSpectrum, MemoryEfficientAngularSpectrum
 
 
 class MemoryEfficientASMTest(unittest.TestCase):
+    def test_manual_api_matches_forward_and_autograd_adjoint(self):
+        rng = torch.Generator().manual_seed(51)
+        for device in ("cpu", "cuda") if torch.cuda.is_available() else ("cpu",):
+            for pad_factor in (1, 2, 3):
+                cfg = SimpleNamespace(nx=11, ny=8, lambdas=633e-9)
+                reference = AngularSpectrum(cfg, .03, 1e-5, 1.2e-5, pad_factor).to(device)
+                manual = MemoryEfficientAngularSpectrum(cfg, .03, 1e-5, 1.2e-5, pad_factor).to(device)
+                field = torch.randn(11, 8, dtype=torch.complex64, generator=rng).to(device).requires_grad_()
+                upstream = torch.randn(11, 8, dtype=torch.complex64, generator=rng).to(device)
+                expected = reference(field)
+                gradient, = torch.autograd.grad(expected, field, upstream)
+                before = manual.otf.clone()
+                actual = manual.propagate_manual(field)
+                adjoint = manual.propagate_manual(upstream.requires_grad_(), adjoint=True)
+                torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-5)
+                torch.testing.assert_close(adjoint, gradient, atol=2e-6, rtol=2e-5)
+                self.assertFalse(actual.requires_grad)
+                self.assertFalse(adjoint.requires_grad)
+                self.assertIsNone(actual.grad_fn)
+                self.assertIsNone(adjoint.grad_fn)
+                torch.testing.assert_close(manual.otf, before, rtol=0, atol=0)
+
     def test_complex_field_and_adam_match_direct(self):
         rng = torch.Generator().manual_seed(42)
         cfg = SimpleNamespace(nx=11, ny=8, lambdas=633e-9)

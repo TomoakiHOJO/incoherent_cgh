@@ -1,0 +1,130 @@
+# 共通9枚をそろえたメモリ比較の実行方法
+
+基準仕様: [asm_memory_comparison_policy.md](asm_memory_comparison_policy.md)。
+通常の逆設計実験・既存SSDベンチマークとは別の入口で実行する。
+今回の通常ASMにはSSD退避を使わない。
+
+## 実行
+
+WSL2のプロジェクト直下から、プロジェクトのPythonを使う。
+
+```bash
+.venv/bin/python example_inc/benchmark_matched_asm_memory.py \
+  outputs_inc/matched_memory_run \
+  --case 1024 512 --case 2048 512 --case 4096 512 \
+  --region 256 --wavefronts 30 --warmups 1 --updates 3
+```
+
+出力先は新規フォルダにする。各N/T/方式は独立した子プロセスで実行される。
+GPUテストなど、別のGPU処理とは同時実行しない。
+条件別JSONと全条件の`comparison.json`を保存する。
+既定の3方式は`asm_gpu`、`shifted_gpu`、`shifted_ssd`。
+`--method`で選べる。`--scratch-parent`はローカルWSLディスクの既存フォルダを指定する。
+SSD作業ファイルは条件ごとの一時フォルダへ置き、測定後に削除する。
+
+`--coherent`を付けると、コヒーレントの通常ASM/C方式とC方式のSSD保持を比較する。
+共通状態は位相・ターゲット・位相勾配・Adam一次/二次状態の5枚と、
+log振幅・その勾配・Adam一次/二次状態の4スカラー。振幅はexp(log振幅)、
+伝播距離30 mm、学習率0.02で、位相の射影はしない。入射ランダム波面は使わない。
+保存先の切替と全勾配→全モーメント→全パラメータの順序はインコヒーレントと同じ。
+コヒーレントの共通5枚とインコヒーレントの共通9枚を混同しない。
+
+既定はseed 45で選ぶ画面内の整列したT×Tパッチ。
+各反復で位置を選び直すが、全方式で同じ位置列を使う。
+損失はパッチ内MSE、正規化は1/T²。確率的選択の画素補正は掛けない。
+`--observation full`では全画面MSE（1/N²）になる。この2条件の結果は混ぜない。
+全画面shiftedでは出力タイルを順に処理し、逆伝播時に平均強度と残差も再生成する。
+
+## 共通の計算と保存先
+
+- 光学条件: 波長633 nm、ピッチ10 µm、Zh=30 mm、Z1=50 mm、パディング各軸2倍。
+- 実数float32、複素数complex64、伝達関数の位相計算float32。
+- shiftedのみソフトマスク、半幅16 pitch単位、Nyquist端点平均あり。通常ASMは無マスク。
+- 乱数領域Rを伝播タイルTと分離。seed 43から波面seedとR領域seedを再生し、GPUで必要部分だけ生成する。
+- 振幅初期値1、位相seed 42の一様乱数、Pepper赤チャネルの最大値正規化ターゲット。
+- Adam: 学習率0.05、β=(0.9,0.999)、ε=1e-8。振幅[0,4]、位相[0,2π)へ射影。
+
+`optics/cgh_comparison_state.py`が共通9枚の寿命と更新を管理する。
+GPU版は9個の独立したN×Nテンソルを保持し、`.grad`を別に作らない。
+SSD版は同じ9個のfloat32 memmapファイルを保持する。演算するタイルを読み出し、
+勾配加算・モーメント・パラメータ更新をGPUで計算して書き戻す。
+全画面GPUコピー、全画面CPU実数コピー、波面/中間複素場のSSD保存は作らない。
+初期化時のCPUターゲット・乱数バッファは測定前に解放する。
+
+反復開始時に両勾配を0にし、全波面・全観測領域の寄与を積算する。
+その完了後、全タイルのモーメントを更新し、続いて全タイルのパラメータを更新する。
+勾配0のタイルでもモーメントの減衰とパラメータ更新を行う。
+SSD書き戻しは同期コピーで依存順序を守り、両勾配・全モーメント・両パラメータの
+各完了時に該当ファイルをflushする。I/Oとflushを段階別時間に含める。
+OSページキャッシュは使用し、CPUのRAM使用量がT²だけになるとは扱わない。
+
+## キャッシュ・スキップ・再計算
+
+両区間のH（通常ASM）/H0（shifted）とFFT計画を測定前に準備する。
+H/H0は読み取り専用で保持し、shiftedのシフト/マスク込みHは1タイル対専用で生成する。
+随伴でこの専用Hを上書きしてよいが、H0は変更しない。
+FFTは共通の`TileAdjointFFT`を使う通常の2次元FFT。行列別FFTへの分解はしない。
+
+`optics/tile_support.py`へ既存SSD版の支持範囲判定を移し、両保存先で共有した。
+Nyquistとfloat32丸めを保守的に含む外側判定で、全周波数0の保証がある対だけを省略する。
+保証できないマスク/条件は全対へ戻る。`--no-skip`で一致検証できる。
+Zh/Z1の判定可能性、対象数、省略数を各反復に記録する。
+Zhの候補数は、その観測パッチへ残った位相タイルに対する候補数である。
+
+既定は既存`StreamedIncoherentPatches.accumulate`を使う。
+`--paired`では再伝播と随伴を1組内で続けて実行するが、GPU/SSDの両方に同じ設定を適用する。
+全M波面の計算グラフや中間場を保存しない。手動勾配は一次微分の専用経路であり、
+学習対象のHや高階微分をサポートする一般autograd経路ではない。
+
+通常ASMは`MemoryEfficientAngularSpectrum.propagate_manual`を順方向・随伴の
+両方に使う。3構成の計算経路では`autograd.Function.apply`、
+`torch.autograd.grad/backward`、`Tensor.backward`を呼ばない。
+それらを禁止した状態で複数反復が完了する回帰テストをCPU/CUDAで実行する。
+autogradはテストで独立した精度基準を作る用途に残す。
+
+## メモリ指標と内訳
+
+ウォームアップ後、9枚をその領域のまま初期状態へ戻す。
+初期化時ピークと反復ピークは別に記録する。段階は順伝播・recompute/逆伝播・
+モーメント更新・パラメータ更新。段階別ピークの最大を1反復の総ピークPとする。
+異なる時刻の最大容量を足さない。
+
+GPU常駐2方式はP、P−C9、補助のP−C7を記録する（C9=36N² bytes）。
+SSD版はPそのものを報告し、C9を差し引かない。
+H/H0と周波数ベクトルは方式固有領域として主指標に含める。
+prepared時のBと保持配列のshape/dtype/共有storage、P−Bも保存する。
+allocatedとreservedを分け、cuFFTの要求workspaceも区間ごとに記録する。
+workspaceはTorch経由の確保なのでallocatedピークに含まれる。
+CUDAコンテキストやライブラリの計画ハンドル等の全GPU使用量はこの値に含まれない。
+
+`--audit`は診断用で、演算後の最大allocated付近に生存するstorageを弱参照で記録する。
+viewを同じstorageとしてまとめ、形状・dtype・bytes・生成演算を保存する。
+診断のオーバーヘッドがあるので速度の報告には通常の実行を使う。
+allocator統計が主要指標で、追跡リストを理論的な最小必要量とは呼ばない。
+
+主な一時領域と最終使用は以下のとおり。実測ピークでは同時に生存しているものだけを数える。
+
+| 配列 | 通常ASM | shifted | 確保から最終使用まで |
+|---|---|---|---|
+| 平均強度→dL/dI | 全観測ではN²、パッチではT² float32 | T² float32 | 平均化から対象出力領域の全波面逆伝播まで |
+| 入力a·w | N² complex64 | T² complex64 | Zh入力構築からZh伝播終了まで |
+| 位相変調前の場 | N² complex64 | T² complex64 | 再伝播から位相勾配への最終寄与まで |
+| 位相変調後の場 | N² complex64 | T² complex64 | exp(iθ)乗算からZ1伝播終了まで |
+| 出力場→出力複素勾配 | N² complex64 | T² complex64 | Z1伝播からZ1随伴終了まで |
+| 位相面随伴場 | N² complex64 | T² complex64 | Z1随伴から対応するZh随伴終了まで |
+| 振幅面随伴場 | N² complex64 | T² complex64 | Zh随伴から振幅勾配積算まで |
+| FFT主配列 | (2N)² complex64 | (2T)² complex64 | 1回のFFT→乗算→IFFTと切り出しコピーまで |
+| シフト用H | — | (2T)² complex64 | マスク完成後から対象対の最終伝播/随伴まで |
+| w / exp(iθ) / 実数勾配寄与 | RまたはTの領域 | 同左 | その局所的な乗算/積算直後に解放 |
+
+## 検証
+
+```bash
+.venv/bin/python -m pytest -q tests/test_asm_memory_comparison.py tests/test_ssd_tilewise_cgh.py
+```
+
+各方式の手動微分を、そのHと通常のPyTorch FFTから構成したautograd基準に比較する。
+GPU/SSD shifted間は複数反復の勾配・全Adam状態・パラメータを比較する。
+通常ASMとshiftedの完全一致は要求しない。
+追加テストはRとTの分離、ランダム/一様位相、パッチ/全観測、スキップ有無、
+Nyquist境界、判定不可時のfallback、勾配領域再利用、更新の全体バリアを含む。

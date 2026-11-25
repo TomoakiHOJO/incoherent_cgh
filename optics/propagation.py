@@ -117,7 +117,7 @@ class MemoryEfficientAngularSpectrum(AngularSpectrum):
                          transfer_phase_dtype=transfer_phase_dtype)
         self.fft = TileAdjointFFT()
 
-    def forward(self, field):
+    def _validate_field(self, field):
         expected = (self.cfg.nx, self.cfg.ny)
         if field.shape != expected:
             raise ValueError(f"expected one 2D field with shape {expected}")
@@ -127,6 +127,23 @@ class MemoryEfficientAngularSpectrum(AngularSpectrum):
             raise ValueError("the field and transfer must use the same device")
         if self.otf.requires_grad or torch.promote_types(field.dtype, self.otf.dtype) != field.dtype:
             raise ValueError("the transfer must be fixed and must not promote the field dtype")
+
+    @torch.no_grad()
+    def propagate_manual(self, field, *, adjoint=False):
+        """Apply the fixed propagation/adjoint without an autograd Function.
+
+        This explicit numerical API always returns a detached field. The
+        differentiable forward API remains available for other experiments.
+        """
+        self._validate_field(field)
+        nx, ny = field.shape
+        mx, my = self.otf.shape
+        start_x, start_y = (mx-nx)//2, (my-ny)//2
+        window = (slice(start_x, start_x+nx), slice(start_y, start_y+ny))
+        return propagate_inplace(field, self.otf, window, self.fft, adjoint=adjoint)
+
+    def forward(self, field):
+        self._validate_field(field)
         return _InplaceAngularSpectrum.apply(field, self.otf, self.fft)
 
 
