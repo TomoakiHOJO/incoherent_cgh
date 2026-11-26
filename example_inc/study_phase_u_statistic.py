@@ -4,12 +4,9 @@ Preflight, a fixed 16-trial diagnostic, only two new optimization conditions,
 historical-data aggregation, figures and final Drive copying run in sequence.
 """
 import argparse
-import csv
 import fcntl
 import gc
 import hashlib
-import json
-import math
 import os
 import random
 import shutil
@@ -17,7 +14,6 @@ import subprocess
 import sys
 import time
 import traceback
-from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -25,13 +21,17 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from diagnostics.probe_phase_estimator_variance import Moments
-from example_inc.compare_two_plane_subsampling_study import metadata, write_csv
-from example_inc.study_phase_intensity_losses import make_model, evaluate, draw_mask, waves, SOURCE
-from optics.incoherent import projected_step
+from utils.phase_u_statistic_run import train_phase_u_statistic
+from utils.study_io import copy_to_drive, load_curve, read, save, stamp, status
+from optics.sampling_statistics import Moments
+from utils.study_io import metadata, write_csv
+from optics.incoherent_sampling import draw_mask
+from optics.incoherent_phase_estimators import PhaseTileIntensityEstimator
+from optics.incoherent import random_wavefronts_on_device as waves
 from optics.incoherent_phase_estimators import independent_residual_product, residual_u_statistic
 from optics.phase_utils import make_initial_phase
 
+SOURCE = ROOT / 'outputs_inc/asm_matched_tile_exposure_300_20261117'
 PREVIOUS = ROOT/'outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study'
 SETTINGS = dict(n=256, t=64, k=4, initial_seed=42, wave_seed=43, mask_seed=46,
     evaluation_seed=44, evaluation_wavefronts=300, evaluation_interval=50,
@@ -47,21 +47,8 @@ SETTINGS = dict(n=256, t=64, k=4, initial_seed=42, wave_seed=43, mask_seed=46,
     differentiation='direct autograd; recompute disabled; all sample contributions before one Adam step')
 
 
-def stamp():return datetime.now(timezone.utc).isoformat()
-
-
-def save(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix+'.tmp')
-    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    temp.replace(path)
-
-
-def read(path):return json.loads(path.read_text())
-
-
-def status(root, stage, **extra):
-    save(root/'status.json', dict(stage=stage, updated_utc=stamp(), pid=os.getpid(), **extra))
+def make_model(device='cuda'):
+    return PhaseTileIntensityEstimator(256, 64, 633e-9, 1e-5, .03, .05, device=device)
 
 
 def hashes():
@@ -164,115 +151,9 @@ def diagnostic(root):
     gc.collect(); torch.cuda.empty_cache()
 
 
-def train(root, name, setting, *, replay_reference=None):
-    dest = root/name; dest.mkdir(exist_ok=True)
-    if (dest/'result.json').exists():return
-    status(root, 'optimization', condition=name, updates=setting['updates'])
-    model = make_model(); target = torch.tensor(np.load(root/'target.npy'), device='cuda')
-    evaluation = waves(300, 256, torch.Generator(device='cuda').manual_seed(44), 'cuda')
-    a = torch.ones_like(target).requires_grad_()
-    p = make_initial_phase(256, 'cuda', 'random', seed=42).requires_grad_()
-    opt = torch.optim.Adam([a, p], lr=.05, fused=True)
-    g = torch.Generator(device='cuda').manual_seed(43); rng = random.Random(46)
-    rows = []; start = 0; seconds = 0.; peak = reserved = eval_peak = 0.
-    selections = np.zeros(16, dtype=np.int64); model.reset_counts()
-    cpdir = root/'_checkpoints'; cpdir.mkdir(exist_ok=True); cp = cpdir/(name+'.pt')
-    if cp.exists():
-        saved = torch.load(cp, map_location='cpu', weights_only=False)
-        assert saved['setting'] == setting and saved['cosine_horizon'] == 8000
-        with torch.no_grad():a.copy_(saved['a']); p.copy_(saved['p'])
-        opt.load_state_dict(saved['optimizer']); g.set_state(saved['g']); rng.setstate(saved['rng'])
-        start=saved['step']; rows=saved['rows']; seconds=saved['seconds']; selections=saved['selections']
-        model.counts=saved['counts']; peak=saved['peak']; reserved=saved['reserved']; eval_peak=saved['eval_peak']
-    running = torch.zeros(3, device='cuda'); window = 0
-    reference = read(replay_reference/'result.json') if replay_reference is not None else None
-
-    def record(step):
-        nonlocal eval_peak
-        torch.cuda.reset_peak_memory_stats(); image, mse = evaluate(model, a, p, evaluation, target)
-        eval_peak = max(eval_peak, torch.cuda.max_memory_allocated()/2**20)
-        summary = (running/max(window,1)).detach().cpu().tolist()
-        count = model.counts.get('training', {})
-        row = dict(updates=step, eval_mse=mse, mean_intensity=float(image.mean()),
-            intensity_ratio=float(image.mean()/target.mean()), training_seconds=seconds,
-            learning_rate=opt.param_groups[0]['lr'], training_loss_window=summary[0] if window else None,
-            gradient_norm_window=summary[1] if window else None,
-            negative_loss_fraction=summary[2] if window else None,
-            cumulative_propagations=sum(count.get(key,0) for key in ('zh_forward','z1_forward','zh_adjoint','z1_adjoint')),
-            peak_allocated_mib=peak, peak_reserved_mib=reserved)
-        rows.append(row); write_csv(dest/'history.csv', rows)
-        save(dest/'progress.json', row)
-        if reference is not None and step == reference['updates']:
-            errors = {}
-            for label,tensor in dict(amplitude=a,phase=p,intensity=image).items():
-                original = np.load(replay_reference/(label+'.npy'))
-                errors[label] = float(np.max(np.abs(tensor.detach().cpu().numpy()-original)))
-            errors['eval_mse'] = abs(mse-reference['eval_mse'])
-            valid = errors['amplitude']<1e-5 and errors['phase']<1e-5 and errors['intensity']<2e-6 and errors['eval_mse']<1e-7
-            save(root/'replay_validation.json',dict(step=step,reference=str(replay_reference),
-                max_absolute_errors=errors,passed=valid))
-            if not valid:raise RuntimeError('Checkpoint replay did not reproduce saved2400-update result')
-        if step == setting['updates']:
-            expected = step*setting['wavefronts']
-            assert count['zh_forward'] == count['zh_adjoint'] == expected
-            assert count['z1_forward'] == count['z1_adjoint'] == expected*4
-            assert selections.sum() == expected*4
-            for label, tensor in dict(amplitude=a, phase=p, intensity=image, difference=image-target).items():
-                np.save(dest/(label+'.npy'), tensor.detach().cpu().numpy())
-            save(dest/'result.json', dict(row, status='complete', condition=name, **setting,
-                seed=42, cosine_horizon=8000, counts=model.counts, mask_appearances=selections.tolist(),
-                wavefront_tile_uses=selections.tolist(), mean_wavefront_tile_uses=float(selections.mean()),
-                peak_evaluation_allocated_mib=eval_peak, completed_utc=stamp()))
-        torch.cuda.reset_peak_memory_stats()
-    if start == 0:record(0)
-    torch.cuda.reset_peak_memory_stats(); torch.cuda.synchronize(); block = time.perf_counter()
-    for step in range(start+1, setting['updates']+1):
-        b = setting['wavefronts']; ids = [draw_mask(rng, 4) for _ in range(b)]
-        selections += np.bincount(np.asarray(ids).ravel(), minlength=16)
-        w = waves(b, 256, g, 'cuda'); opt.zero_grad(set_to_none=True)
-        opt.param_groups[0]['lr'] = .025*(1+math.cos(math.pi*(step-1)/7999))
-        estimates = model.estimates_independent_masks(a, p, w, ids)
-        loss = residual_u_statistic(estimates, target); loss.backward()
-        if not bool(torch.isfinite(loss)&torch.isfinite(a.grad).all()&torch.isfinite(p.grad).all()):
-            raise RuntimeError(f'Nonfinite loss/gradient in {name} at{step}')
-        running[0] += loss.detach().float()
-        running[1] += (a.grad.square().sum()+p.grad.square().sum()).sqrt()
-        running[2] += (loss.detach()<0).float(); window += 1
-        projected_step(opt, a, p)
-        if step % 50 == 0:
-            torch.cuda.synchronize(); seconds += time.perf_counter()-block
-            peak=max(peak,torch.cuda.max_memory_allocated()/2**20)
-            reserved=max(reserved,torch.cuda.max_memory_reserved()/2**20)
-            record(step); running.zero_(); window=0
-            if step % 250 == 0 or step == setting['updates']:
-                temp=cp.with_suffix('.tmp')
-                torch.save(dict(setting=setting,cosine_horizon=8000,step=step,a=a.detach().cpu(),p=p.detach().cpu(),
-                    optimizer=opt.state_dict(),g=g.get_state(),rng=rng.getstate(),rows=rows,seconds=seconds,
-                    selections=selections,counts=model.counts,peak=peak,reserved=reserved,eval_peak=eval_peak),temp)
-                temp.replace(cp)
-            print(name,step,'/',setting['updates'],'MSE',rows[-1]['eval_mse'],flush=True)
-            torch.cuda.synchronize(); block=time.perf_counter()
-    del model, a, p, opt, evaluation, target, estimates, loss, w
-    gc.collect(); torch.cuda.empty_cache()
-
-
-def load_curve(path, cap, propagations_per_update, seconds_proxy=None):
-    with (path/'history.csv').open() as f:rows=list(csv.DictReader(f))
-    rows=[q for q in rows if int(q['updates']) <= cap]
-    out=[]
-    for q in rows:
-        step=int(q['updates']); secs=q.get('training_seconds')
-        out.append(dict(updates=step,eval_mse=float(q['eval_mse']),intensity_ratio=float(q['intensity_ratio']),
-            training_seconds=float(secs) if secs else (step*seconds_proxy if seconds_proxy else None),
-            cumulative_propagations=step*propagations_per_update,
-            learning_rate=float(q['learning_rate']),time_estimated=not bool(secs)))
-    assert out[-1]['updates'] == cap
-    return out
-
-
 def aggregate(root):
     status(root,'aggregation_and_figures')
-    from example_inc.summarize_hologram_sampling_study import plt
+    from utils.study_figures import plt
     specs=[('I','① 従来',PREVIOUS/'experiment1_legacy/seed42/k4',8000,30),
            ('II','② 項別補正＋MSE',PREVIOUS/'experiment2_pair_mse/seed42/k4',8000,30),
            ('III_A','③-A 15+15波面',PREVIOUS/'experiment3_pair_cross/seed42/k4',8000,30),
@@ -370,42 +251,6 @@ def aggregate(root):
     (root/'README.md').write_text('\n'.join(lines)+'\n')
 
 
-def copy_to_drive(root, *, destination_parent_name=None):
-    """Use the active Windows G: mount; never create a substitute /mnt/g tree."""
-    status(root,'copying_final_results_to_drive')
-    runtime='C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1118-904-0_26.1118.904.0_x64__3k8sg7r9htsxt/dependencies/python/python.exe'
-    winroot=subprocess.check_output(['wslpath','-w',str(root)],text=True).strip()
-    if destination_parent_name is not None:
-        if destination_parent_name in ('.','..') or '/' in destination_parent_name or '\\' in destination_parent_name:
-            raise ValueError('Drive parent must be a single experiment folder name')
-    code='''from pathlib import Path
-import hashlib,json,shutil
-r=Path(ROOT_LITERAL)
-parent=Path('G:/マイドライブ/堀崎研/incoherent_cgh/experiments')
-if not parent.is_dir():raise RuntimeError('Google Drive G: is not mounted; no replacement folder created')
-d=parent/r.name
-files=[]
-for p in r.rglob('*'):
- if not p.is_file() or '_checkpoints' in p.parts or p.name in ('run.log','status.json','.run.lock','drive_copy.ps1','drive_copy.py','drive_copy_status.json') or p.suffix=='.tmp':continue
- rel=p.relative_to(r);out=d/rel;out.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,out)
- h=hashlib.sha256(p.read_bytes()).hexdigest()
- if hashlib.sha256(out.read_bytes()).hexdigest()!=h:raise RuntimeError('Drive copy hash mismatch')
- files.append(dict(path=rel.as_posix(),bytes=p.stat().st_size,sha256=h))
-s=dict(local_copy='verified SHA256',cloud_sync='not verified by background process; Drive API verification requires a later connected check',files=files,destination=str(d))
-(r/'drive_copy_status.json').write_text(json.dumps(s,ensure_ascii=False,indent=2),encoding='utf-8')
-shutil.copyfile(r/'drive_copy_status.json',d/'drive_copy_status.json')
-'''.replace('ROOT_LITERAL',repr(winroot))
-    if destination_parent_name is not None:
-        code=code.replace("if not parent.is_dir():",'parent=parent/'+repr(destination_parent_name)+"\nif not parent.is_dir():")
-    script=root/'drive_copy.py';script.write_text(code,encoding='utf-8')
-    winscript=subprocess.check_output(['wslpath','-w',str(script)],text=True).strip()
-    ps="& '"+runtime+"' '"+winscript.replace("'","''")+"'; exit $LASTEXITCODE"
-    result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',ps],capture_output=True,text=True)
-    if result.returncode:
-        save(root/'drive_copy_status.json',dict(local_copy='failed',cloud_sync='not verified',error=result.stdout+result.stderr))
-        raise RuntimeError('Final Drive copy failed; local results retained')
-
-
 def main(args):
     os.chdir(ROOT); torch.set_num_threads(4); root=args.output.resolve(); root.mkdir(parents=True,exist_ok=True)
     with (root/'.run.lock').open('w') as lock:
@@ -419,7 +264,7 @@ def main(args):
             if args.preflight_only:
                 status(root,'preflight_complete');return
             diagnostic(root)
-            for name,setting in SETTINGS['conditions'].items():train(root,name,setting)
+            for name,setting in SETTINGS['conditions'].items():train_phase_u_statistic(root, name, setting, make_model=make_model)
             aggregate(root)
             copy_to_drive(root)
             status(root,'complete',research_results_complete=True,drive_local_copy='verified',cloud_sync='not independently verified')

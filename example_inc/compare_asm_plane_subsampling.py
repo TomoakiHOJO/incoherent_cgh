@@ -9,21 +9,27 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from example_inc.compare_incoherent_subsampling import (
-    INTERVAL, M_EVAL, M_TRAIN, N, SEED, T, cuda_sync, evaluate, plateau, waves, write_rows,
+from optics.incoherent_sampling import masked_asm_step, tile_selection_mask
+from utils.incoherent_checks import check_asm_masking
+from optics.incoherent import (
+    evaluate_reference_waves as evaluate, make_asm_incoherent_model, random_wavefronts_on_device as waves,
 )
+from optics.sampling_statistics import plateau
+from utils.study_io import cuda_sync, write_csv as write_rows
 from optics.image_utils import load_target_intensity
-from optics.incoherent import IncoherentTwoHologram, projected_step
 from optics.phase_utils import make_initial_phase
-from optics.propagation import AngularSpectrum
 
+N, T = 256, 64
+M_TRAIN=30
+M_EVAL=120
+INTERVAL=100
+SEED=42
 WAVELENGTH = 633e-9
 PITCH = 10e-6
 ZH, Z1 = .03, .05
@@ -40,57 +46,13 @@ MAX_STEPS = 6400
 
 
 def make_model(size, device):
-    cfg = SimpleNamespace(nx=size, ny=size, lambdas=WAVELENGTH)
-    ph = AngularSpectrum(cfg, ZH, PITCH, PITCH, pad_factor=2, transfer_phase_dtype=torch.float32)
-    p1 = AngularSpectrum(cfg, Z1, PITCH, PITCH, pad_factor=2, transfer_phase_dtype=torch.float32)
-    return IncoherentTwoHologram(size, WAVELENGTH, PITCH, ZH, Z1, ph=ph, p1=p1).to(device)
+    return make_asm_incoherent_model(
+        size, device, wavelength=WAVELENGTH, pitch=PITCH, zh=ZH, z1=Z1,
+    )
 
 
 def check_masking(device):
-    n = 32
-    model = make_model(n, device)
-    illumination = waves(3, n, torch.Generator(device=device).manual_seed(99), device)
-    amplitude = torch.ones((n, n), device=device, requires_grad=True)
-    phase = make_initial_phase(n, device, "random", seed=23).requires_grad_()
-    mask = torch.ones_like(amplitude, dtype=torch.bool)
-    mask[:16, :16] = False
-    mask[16:, 16:] = False
-
-    def independently_masked(a, p, plane):
-        intensity = []
-        for field in illumination:
-            if plane == "amplitude":
-                a_masked = torch.where(mask, a, 0.)
-            else:
-                a_masked = a
-            field = model.ph(a_masked * field) * torch.exp(1j * p)
-            if plane == "phase":
-                field = torch.where(mask, field, 0.)
-            intensity.append(model.screens["Z1"](field).abs().square())
-        return torch.stack(intensity).mean(0)
-
-    result = {}
-    for plane in (None, "amplitude", "phase"):
-        actual = model(amplitude * mask if plane == "amplitude" else amplitude, phase, illumination,
-                       phase_mask=mask if plane == "phase" else None)
-        expected = independently_masked(amplitude, phase, plane)
-        # Normalize the error scale for small fields before comparing gradients.
-        scale = expected.detach().mean()
-        reference_grads = torch.autograd.grad((expected / scale).square().mean(), (amplitude, phase))
-        actual_grads = torch.autograd.grad((actual / scale).square().mean(), (amplitude, phase))
-        differences = {}
-        for key, batched, reference in zip(("intensity", "amplitude_grad", "phase_grad"),
-                                          (actual, *actual_grads), (expected, *reference_grads)):
-            relative = float(((batched-reference).norm() / reference.norm().clamp_min(1e-12)).detach())
-            if not relative < 1e-5:
-                raise AssertionError((plane, key, relative))
-            differences[key] = relative
-        if plane in ("amplitude", "phase"):
-            blocked_gradient = actual_grads[0 if plane == "amplitude" else 1][~mask]
-            if torch.count_nonzero(blocked_gradient).item() != 0:
-                raise AssertionError(f"Blocked {plane} pixels received a nonzero gradient")
-        result[str(plane)] = differences
-    return result
+    return check_asm_masking(device, make_model, waves)
 
 
 def run(out, device, seed, max_steps, retained_counts=None, *, fixed_steps=False, save_steps=()):
@@ -193,20 +155,16 @@ def run(out, device, seed, max_steps, retained_counts=None, *, fixed_steps=False
         ids = subset_rng.sample(range(tile_count), half)
         masks = {}
         for keep in masked_counts:
-            tile_mask = torch.tensor([i in ids[:keep] for i in range(tile_count)], device=device)
-            masks[keep] = tile_mask.reshape(tile_axis, tile_axis).repeat_interleave(T, 0).repeat_interleave(T, 1)
+            masks[keep] = tile_selection_mask(ids[:keep], tile_axis, T, device)
             if step == 1 and torch.count_nonzero(masks[keep]).item() != keep*T*T:
                 raise RuntimeError(f"Mask contains the wrong number of pixels for k={keep}")
         for name, (plane, gain, keep) in arms.items():
             mask = masks.get(keep)
             a, p = params[name]
             opt = opts[name]
-            opt.zero_grad(set_to_none=True)
-            prediction = model(a * mask if plane == "amplitude" else a, p, incident,
-                               phase_mask=mask if plane == "phase" else None)
-            loss = (prediction*gain-target).square().mean()
-            loss.backward()
-            projected_step(opt, a, p)
+            loss, prediction = masked_asm_step(
+                model, opt, a, p, incident, target, plane=plane, mask=mask, gain=gain,
+            )
             accum[name].add_(loss.detach())
             del loss, prediction
         if step % INTERVAL == 0:

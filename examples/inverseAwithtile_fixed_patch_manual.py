@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import random
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 
@@ -12,8 +12,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from optics.experiment_utils import get_output_directory
-from examples import inverseAwithtile_random_patch_manual as experiment
-from examples.inverseAwithtile_fixed_patch import select_fixed_tile_patch
+from optics.patch_sampling import sample_grid_patch as select_patch
+from utils.coherent_patch_runs import run_manual_patch
 
 
 # User-editable experiment settings for VS Code Code Runner.
@@ -39,31 +39,11 @@ TARGET_IMAGE_PATH = PROJECT_ROOT / "data" / "targets" / "pepper.tiff"
 OUTPUT_DIR = get_output_directory(PROJECT_ROOT, __file__)
 
 
-def select_patch(
-    field_size: int,
-    patch_size: int,
-    generator: random.Random,
-) -> tuple[int, int]:
-    """Uniformly select one grid-aligned output tile."""
-    return select_fixed_tile_patch(field_size, patch_size, generator)
-
-
-def main() -> None:
-    """Apply fixed-grid settings and run manual-adjoint optimization."""
-    for name in (
-        "DEVICE", "N", "TILE_SIZE", "PATCH_SIZE", "PITCH",
-        "WAVELENGTH", "Z", "PAD_FACTOR", "BANDLIMIT",
-        "MASK_TYPE", "BOUNDARY_WEIGHT", "MASK_DELTA_PIXELS", "NUM_ITERS",
-        "NYQUIST_AVERAGE",
-        "LR", "USE_LEARNING_RATE_SCHEDULE", "SEED",
-        "FULL_EVAL_INTERVAL", "TARGET_IMAGE_PATH", "OUTPUT_DIR",
-    ):
-        setattr(experiment, name, globals()[name])
-    experiment.select_patch = select_patch
-    experiment.PATCH_SAMPLING_DESCRIPTION = (
-        "uniform selection from non-overlapping grid-aligned output tiles"
-    )
-    experiment.main()
+def main():
+    settings = SimpleNamespace(**{name: value for name, value in globals().items() if name.isupper()})
+    settings.INITIAL_PHASE = "zero"
+    settings.PATCH_SAMPLING_DESCRIPTION = "uniform selection from non-overlapping grid-aligned output tiles"
+    run_manual_patch(settings, patch_sampler=select_patch)
 
 
 if __name__ == "__main__":

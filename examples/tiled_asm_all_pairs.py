@@ -17,6 +17,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from optics.asm_diagnostics import sum_tiled_full_asm
 from optics.experiment_utils import get_output_directory
 from optics.image_utils import prepare_intensity_for_display
 from optics.propagation import AngularSpectrum
@@ -64,22 +65,12 @@ def main():
         for label, z in DISTANCES.items():
             propagator = AngularSpectrum(cfg, z, PITCH, PITCH).to(DEVICE)
             reference = propagator(field_slm)  # 全入力を一括伝播
-            # 各出力タイルごとに16入力タイルからの寄与を累積
-            output_tiles = [
-                torch.zeros((TILE, TILE), device=DEVICE, dtype=field_slm.dtype)
-                for _ in tiles
-            ]
-            for input_id, input_slice in enumerate(tiles):
-                input_field = torch.zeros_like(field_slm)
-                input_field[input_slice] = field_slm[input_slice]
-                propagated = propagator(input_field)
-                for output_id, output_slice in enumerate(tiles):
-                    output_tiles[output_id] += propagated[output_slice]
-                print(f"z={z:.2f} m ({label}): 入力タイル {input_id + 1}/{len(tiles)} 完了")
-
-            tiled = torch.empty_like(reference)
-            for output_slice, output_field in zip(tiles, output_tiles):
-                tiled[output_slice] = output_field
+            tiled = sum_tiled_full_asm(
+                field_slm, propagator, tiles, reference, tile_size=TILE,
+                progress=lambda count, total: print(
+                    f"z={z:.2f} m ({label}): 入力タイル {count}/{total} 完了",
+                ),
+            )
 
             denom = torch.linalg.vector_norm(reference).clamp_min(1e-12)
             field_error = (torch.linalg.vector_norm(tiled - reference) / denom).item()

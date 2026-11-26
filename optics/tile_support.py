@@ -43,3 +43,8 @@ def supported_inputs(propagator, origin):
 
     return ((pair, (slice(pair[0], pair[0] + tile), slice(pair[1], pair[1] + tile)))
             for pair in product(grid(origin[0]), grid(origin[1])))
+
+
+def window_at(origin, size):
+    x, y = origin
+    return slice(x, x + size), slice(y, y + size)

@@ -17,7 +17,7 @@ from optics.incoherent_tile_propagation import IncoherentTilePropagation
 from optics.propagation import MemoryEfficientAngularSpectrum
 from optics.region_wavefront_replay import RegionWavefrontReplay
 from optics.tile_support import supported_inputs, support_radius
-from optics.tilewise_cgh import window_at
+from optics.tile_support import window_at
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,9 @@ class MatchedIncoherentComparison:
         if (method == "shifted_ssd") != (directory is not None):
             raise ValueError("Only shifted_ssd requires an SSD scratch directory")
         self.config, self.method, self.device = config, method, torch.device(device)
-        self.state = ComparisonState(config.size, config.tile, device, directory=directory,
+        # Full ASM has no propagation/optimizer tile. T selects observations only.
+        processing_side = config.size if method == "asm_gpu" else config.tile
+        self.state = ComparisonState(config.size, processing_side, device, directory=directory,
                                      rate=config.rate, amplitude_max=config.amplitude_max)
         self.origins = tuple(product(range(0, config.size, config.tile), repeat=2))
         self.windows = self.state.windows
@@ -102,7 +104,13 @@ class MatchedIncoherentComparison:
     def _observations(self, origin):
         if origin is None:
             return self.origins
-        if origin not in self.origins:
+        if self.stream is None:
+            n, t = self.config.size, self.config.tile
+            valid = (len(origin) == 2 and all(isinstance(x, int) and 0 <= x <= n-t and x % t == 0
+                                             for x in origin))
+        else:
+            valid = origin in self.origins
+        if not valid:
             raise ValueError("Use an aligned, in-bounds T×T observation patch")
         return (origin,)
 
@@ -139,22 +147,21 @@ class MatchedIncoherentComparison:
 
     @torch.no_grad()
     def _dense_phase(self, wave):
-        field = torch.empty((self.config.size,)*2, device=self.device, dtype=torch.complex64)
-        for window in self.windows:
-            value = wave[window]
-            value.mul_(self.state.read("amplitude", window))
-            field[window].copy_(value)
-            del value
+        # Keep the R-region seeds and values; assemble each R region once,
+        # independently of the observation patch T. Reuse w as the input a*w.
+        full = (slice(0, self.config.size), slice(0, self.config.size))
+        field = wave[full]
+        field.mul_(self.state.read("amplitude", full))
         result = self.stages[0].propagate_manual(field)
         del field
         return result
 
     @torch.no_grad()
     def _modulate(self, field):
-        for window in self.windows:
-            value = torch.exp(1j * self.state.read("phase", window))
-            field[window].mul_(value)
-            del value
+        full = (slice(None), slice(None))
+        value = torch.exp(1j * self.state.read("phase", full))
+        field.mul_(value)
+        del value
 
     @torch.no_grad()
     def _dense_output(self, wave, *, retain_phase=False):
@@ -243,21 +250,22 @@ class MatchedIncoherentComparison:
                     del patch_gradient
                 gradient = self.stages[1].propagate_manual(output, adjoint=True)
                 del output
-                for window in self.windows:
-                    # Demodulate in place; this becomes the input to Zh's adjoint.
-                    gradient[window].mul_(torch.exp(-1j * self.state.read("phase", window)))
-                    contribution = phase_input[window].conj() * gradient[window]
-                    self.state.add(1, window, contribution.imag)
-                    del contribution
+                full = (slice(None), slice(None))
+                # All elementwise derivatives operate on the whole N×N field.
+                gradient.mul_(torch.exp(-1j * self.state.read("phase", full)))
+                # phase_input has reached its last use: reuse it for conj(u)*g.
+                phase_input.imag.neg_()
+                phase_input.mul_(gradient)
+                self.state.add(1, full, phase_input.imag)
                 del phase_input
                 amplitude_gradient = self.stages[0].propagate_manual(gradient, adjoint=True)
                 del gradient
-                for window in self.windows:
-                    value = wave[window]
-                    contribution = amplitude_gradient[window].conj() * value
-                    self.state.add(0, window, contribution.real)
-                    del contribution, value
-                del amplitude_gradient, wave
+                # Regenerate the identical incident wave, with each R region
+                # requested once, and reuse its storage for the contribution.
+                value = wave[(slice(0, n), slice(0, n))]
+                value.mul_(amplitude_gradient.conj())
+                self.state.add(0, full, value.real)
+                del value, amplitude_gradient, wave
         self.state.finish_gradients()
 
     def skip_statistics(self, origin):

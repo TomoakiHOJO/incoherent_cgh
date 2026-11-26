@@ -16,8 +16,10 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.compare_asm_plane_subsampling import waves
-from example_inc.compare_two_plane_subsampling_study import metadata,save_json,write_csv
+from optics.incoherent_sampling import phase_estimator_backward
+from optics.incoherent_sampling import draw_mask, evaluate_estimator as evaluate
+from optics.incoherent import random_wavefronts_on_device as waves
+from utils.study_io import metadata,save_json,write_csv
 from optics.image_utils import load_target_intensity
 from optics.incoherent import projected_step
 from optics.incoherent_phase_estimators import PhaseTileIntensityEstimator
@@ -32,19 +34,8 @@ def make_model(device='cuda'):
     return PhaseTileIntensityEstimator(256,64,633e-9,1e-5,.03,.05,device=device)
 
 
-def draw_mask(rng,k):
-    # Match the historical uniform prefix-of-eight stream for k <= 8.
-    drawn=rng.sample(range(16),8)
-    return list(range(16)) if k==16 else drawn[:k]
 
 
-@torch.no_grad()
-def evaluate(model,a,p,evaluation,target):
-    image=torch.zeros_like(target)
-    with model.count_scope('evaluation'):
-        for batch in evaluation.split(30):
-            image.add_(model.full_intensity(a,p,batch),alpha=len(batch)/len(evaluation))
-    return image,float((image-target).square().mean())
 
 
 def setup_study(root, *, cross_group_wavefronts=15, counts=COUNTS):
@@ -251,8 +242,9 @@ def run_case(root,model,evaluation,target,method,k,*,cross_group_wavefronts=15):
         w2=waves(group_size,256,g2,'cuda') if method=='pair_cross' else None
         opt.param_groups[0]['lr']=.025*(1+math.cos(math.pi*(step-1)/(budget-1)))
         opt.zero_grad(set_to_none=True)
-        loss,est=model.objective(a,p,w1,target,ids1,method=method,second_waves=w2,second_ids=ids2)
-        loss.backward()
+        loss, est = phase_estimator_backward(
+            model, a, p, target, w1, ids1, method, second_waves=w2, second_ids=ids2,
+        )
         finite=torch.isfinite(loss)&torch.isfinite(a.grad).all()&torch.isfinite(p.grad).all()
         if not bool(finite):raise RuntimeError(f'Nonfinite {method} k={k} update={step}')
         norm=(a.grad.square().sum()+p.grad.square().sum()).sqrt()

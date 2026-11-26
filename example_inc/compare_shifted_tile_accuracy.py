@@ -11,8 +11,9 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.compare_two_plane_subsampling_study import metadata,save_json,write_csv
-from example_inc.compare_asm_plane_subsampling import waves
+from optics.propagation_metrics import accumulate_wavefront_intensity, squared_relative_error as nmse
+from utils.study_io import metadata,save_json,write_csv
+from optics.incoherent import random_wavefronts_on_device as waves
 from optics.tile_grid_propagation import CachedFullASM,CachedLatticeShiftedASM,ManualTwoPlane,SelectedManualShifted
 from optics.phase_utils import make_initial_phase
 from optics.incoherent import projected_step
@@ -29,8 +30,7 @@ def run(out,mask_policy='fixed16'):
     w=waves(300,n,torch.Generator(device='cuda').manual_seed(44),'cuda')
     full=ManualTwoPlane(*[CachedFullASM(n,633e-9,1e-5,z,'cuda') for z in (.03,.05)])
     ref=full.intensity(a,p,w[:30]).new_zeros(n,n)
-    for b in w.split(30):
-        ref.add_(full.intensity(a,p,b),alpha=len(b)/len(w))
+    accumulate_wavefront_intensity(ref, full.intensity, a, p, w, 30)
     vref,uref,_=full.fields(a,p,w[:30])
     q=torch.exp(1j*p)
     target=np.load(source/'target.npy')
@@ -67,12 +67,10 @@ def run(out,mask_policy='fixed16'):
         torch.cuda.synchronize();build_seconds=time.perf_counter()-start
         image=torch.zeros_like(ref)
         start=time.perf_counter()
-        for batch in w.split(30):
-            image.add_(model.intensity(a,p,batch),alpha=len(batch)/len(w))
+        accumulate_wavefront_intensity(image, model.intensity, a, p, w, 30)
         torch.cuda.synchronize();seconds=time.perf_counter()-start
         v,u,_=model.fields(a,p,w[:30])
         u_isolated=stages[1](vref*q)
-        def nmse(x,y):return ((x-y).abs().square().sum()/y.abs().square().sum()).item()
         error=(image-ref).square().mean().item()
         row=dict(t=t,zh_field_nmse=nmse(v,vref),z1_isolated_field_nmse=nmse(u_isolated,uref),
                  final_field_nmse=nmse(u,uref),intensity_mse_vs_asm=error,
@@ -93,8 +91,7 @@ def run(out,mask_policy='fixed16'):
         started=time.perf_counter()
         def checkpoint(step):
             reconstruction=torch.zeros_like(ref)
-            for batch in w.split(30):
-                reconstruction.add_(full.intensity(amp,phase,batch),alpha=len(batch)/len(w))
+            accumulate_wavefront_intensity(reconstruction, full.intensity, amp, phase, w, 30)
             eval_mse=((reconstruction-torch.tensor(target,device='cuda'))**2).mean().item()
             record=dict(t=t,updates=step,expected_selections=step,
                         training_mse_window_mean=(running/50).item() if step else None,
@@ -103,8 +100,7 @@ def run(out,mask_policy='fixed16'):
             print('optimize',t,step,'MSE',eval_mse,'seconds',round(time.perf_counter()-started,1),flush=True)
             if step==2000:
                 own=torch.zeros_like(ref)
-                for batch in w.split(30):
-                    own.add_(model.intensity(amp,phase,batch),alpha=len(batch)/len(w))
+                accumulate_wavefront_intensity(own, model.intensity, amp, phase, w, 30)
                 record.update(training_model_eval_mse=((own-torch.tensor(target,device='cuda'))**2).mean().item(),
                               seconds=time.perf_counter()-started)
                 optimized.append(record)

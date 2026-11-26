@@ -3,6 +3,12 @@
 作成日: 2026-11-19。コード確認環境: Mac。
 確認したコード: `149d418`。これは今後の再実装の基準であり、実装済み・GPU検証済みという意味ではない。
 
+> 2026-11-26の実装方針更新（ユーザー指示）:
+> 通常ASMの入力場・位相乗算・勾配積算・AdamはN×N単位に変更し、Tは観測パッチ指定に限定する。
+> 本文の通常ASMに対するT単位処理・同じAdam処理タイルの要求は、この更新で置き換える。
+> R領域のseed対応、共通状態、観測領域・正規化、全勾配→全モーメント→パラメータの順序は維持する。
+> shifted GPU/SSDの処理単位・経路は維持する。詳細は実装説明の2026-11-26節を参照。
+
 ## 1. 比較の目的
 
 インコヒーレントCGHについて、共通のホログラム・最適化状態をGPUに置いたまま、
@@ -83,7 +89,7 @@ SSD退避版のshifted ASMは両勾配をSSDに保持するが、全勾配の完
 
 ### 全周波数で0になるタイル対のスキップ
 
-shifted ASMでは、SSD版の`optics/ssd_tilewise_cgh.py:supported_inputs`で使っている
+shifted ASMでは、SSD版の`archive/optics/ssd_tilewise_cgh.py:supported_inputs`で使っている
 ソフトマスクの保守的な支持範囲判定を再利用し、通常のGPU常駐版にも適用する。
 既存の対象経路で未適用なら、再実装時に追加し、今回の比較では既定で有効にする。
 
@@ -253,7 +259,7 @@ GPU検証はWindows WSL2 / RTX 3070 Tiで行い、Mac上の確認と区別する
 
 ## 7. GPU常駐版で現コードから変更が必要な点（149d418）
 
-- `example_inc/benchmark_tilewise_cgh.py:make`は、ASM/ASMのみdevice勾配、
+- `archive/example_inc/benchmark_tilewise_cgh.py:make`は、ASM/ASMのみdevice勾配、
   混合・タイル条件はhost勾配を選んでいる。比較対象は両方deviceに統一する。
 - `IncoherentTilewiseUpdate.backward`は呼び出し時に勾配2枚を確保する。
   この仕様では両方式とも計測前に確保し、再利用する。

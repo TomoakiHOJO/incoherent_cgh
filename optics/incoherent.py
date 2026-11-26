@@ -366,3 +366,25 @@ def evaluate(model, amplitude, phase, count, batch_size, seed, *, progress=None)
             progress(start + current, count)
     averaged = {label: value / count for label, value in total.items()}
     return averaged['Z1'] if tensor_output else averaged
+
+
+def random_wavefronts_on_device(count, n, generator, device):
+    return torch.exp(2j*torch.pi*torch.rand((count,n,n),generator=generator,device=device))
+
+
+@torch.no_grad()
+def evaluate_reference_waves(model, params, reference_waves, target, *, batch_size=30):
+    prediction=target.new_zeros(target.shape)
+    for batch in reference_waves.split(batch_size):
+        prediction.add_(model(*params, batch),alpha=len(batch)/len(reference_waves))
+    mse=(prediction-target).square().mean()
+    if not torch.isfinite(mse):
+        raise RuntimeError("Evaluation MSE is nonfinite")
+    return prediction,mse.item()
+
+
+def make_asm_incoherent_model(size, device, *, wavelength, pitch, zh, z1):
+    cfg = SimpleNamespace(nx=size, ny=size, lambdas=wavelength)
+    ph = AngularSpectrum(cfg, zh, pitch, pitch, pad_factor=2, transfer_phase_dtype=torch.float32)
+    p1 = AngularSpectrum(cfg, z1, pitch, pitch, pad_factor=2, transfer_phase_dtype=torch.float32)
+    return IncoherentTwoHologram(size, wavelength, pitch, zh, z1, ph=ph, p1=p1).to(device)

@@ -21,12 +21,9 @@ import matplotlib.pyplot as plt
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from optics.spectral_diagnostics import calculate_eta_matrix, retained_fraction, shifted_tile_pair_mask, tile_spectra
 from optics.experiment_utils import get_output_directory
-from optics.shifted_asm import (
-    center_pad_shifted_asm_tile,
-    shifted_asm_bandlimit_mask,
-    shifted_asm_frequency_grid,
-)
+from optics.shifted_asm import shifted_asm_frequency_grid
 
 
 # -----------------------------------------------------------------------------
@@ -93,25 +90,6 @@ def load_input_field(
     )
     phase_tensor = torch.as_tensor(phase, dtype=torch.float32, device=device)
     return (amplitude_tensor * torch.exp(1j * phase_tensor)).to(torch.complex64)
-
-
-def tile_spectra(
-    field: torch.Tensor,
-    tile_list,
-    *,
-    pad_factor: int,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Compute every padded tile FFT once and return spectra and powers."""
-    spectra = []
-    powers = []
-    for _, _, row_slice, column_slice in tile_list:
-        padded, _ = center_pad_shifted_asm_tile(
-            field[row_slice, column_slice], pad_factor
-        )
-        spectrum = torch.fft.fft2(padded)
-        spectra.append(spectrum)
-        powers.append(torch.abs(spectrum).square().to(torch.float64))
-    return torch.stack(spectra), torch.stack(powers)
 
 
 def relative_db(power: np.ndarray, reference: float, floor_db: float) -> np.ndarray:
@@ -319,33 +297,11 @@ def save_representative_spectrum(
         plt.close(fig)
 
 
-def mask_for_pair(
-    FX: torch.Tensor,
-    FY: torch.Tensor,
-    input_coordinate: tuple[int, int],
-    output_coordinate: tuple[int, int],
-    z: float,
-) -> torch.Tensor:
-    shift_x = (output_coordinate[0] - input_coordinate[0]) * TILE * PITCH
-    shift_y = (output_coordinate[1] - input_coordinate[1]) * TILE * PITCH
-    return shifted_asm_bandlimit_mask(
-        FX,
-        FY,
-        wavelength=WAVELENGTH,
-        z=z,
-        pitch=PITCH,
-        shift_x=shift_x,
-        shift_y=shift_y,
+def mask_for_pair(FX, FY, input_coordinate, output_coordinate, z):
+    return shifted_tile_pair_mask(
+        FX, FY, input_coordinate, output_coordinate, z,
+        tile_size=TILE, pitch=PITCH, wavelength=WAVELENGTH,
     )
-
-
-def retained_fraction(power: torch.Tensor, mask: torch.Tensor) -> float:
-    total = power.sum()
-    if total.item() <= 0:
-        return 0.0
-    # The band-limit mask weights amplitudes, so spectral power uses |mask|^2.
-    eta = (power * mask.abs().square()).sum() / total
-    return float(torch.clamp(eta, 0.0, 1.0).item())
 
 
 def save_bandlimit_comparison(
@@ -459,33 +415,6 @@ def save_bandlimit_comparison(
             dpi=180,
         )
         plt.close(fig)
-
-
-def calculate_eta_matrix(
-    powers: torch.Tensor,
-    tile_list,
-    FX: torch.Tensor,
-    FY: torch.Tensor,
-    z: float,
-) -> np.ndarray:
-    count = len(tile_list)
-    eta = np.zeros((count, count), dtype=np.float64)
-    for input_index, (input_row, input_column, _, _) in enumerate(tile_list):
-        input_coordinate = (input_row, input_column)
-        for output_index, (output_row, output_column, _, _) in enumerate(tile_list):
-            mask = mask_for_pair(
-                FX,
-                FY,
-                input_coordinate,
-                (output_row, output_column),
-                z,
-            )
-            eta[input_index, output_index] = retained_fraction(
-                powers[input_index], mask
-            )
-    if not np.all((eta >= 0) & (eta <= 1)):
-        raise RuntimeError("eta contains a value outside [0, 1]")
-    return eta
 
 
 def save_eta_heatmap(
@@ -655,7 +584,7 @@ def main() -> None:
             FY,
             output_directory,
         )
-        eta = calculate_eta_matrix(powers, tile_list, FX, FY, z)
+        eta = calculate_eta_matrix(powers, tile_list, FX, FY, z, mask_for_pair=mask_for_pair)
         expected_shape = (len(tile_list), len(tile_list))
         if eta.shape != expected_shape:
             raise RuntimeError(f"Expected eta shape {expected_shape}, got {eta.shape}")

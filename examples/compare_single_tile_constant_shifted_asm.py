@@ -31,6 +31,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 import optics.shifted_asm as shifted
+from utils.optical_reference import relative_error
 from optics.propagation import AngularSpectrum
 
 N = 256
@@ -107,9 +108,6 @@ def one_input_to_all_outputs(field, z, rule):
     return output
 
 
-def relative_error(value, reference):
-    return float(torch.linalg.vector_norm(value-reference) /
-                 torch.linalg.vector_norm(reference).clamp_min(1e-20))
 
 
 def measure(value, reference, field):

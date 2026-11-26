@@ -22,6 +22,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from optics.tile_boundary_diagnostics import metrics as boundary_metrics, place
 from optics.image_utils import load_target_intensity
 from optics.propagation import AngularSpectrum
 from optics.shifted_asm import shifted_asm_bandlimit_mask, shifted_asm_frequency_grid
@@ -36,41 +37,10 @@ KW = dict(field_size=N, tile_size=T, patch_size=T, wavelength=WAVELENGTH,
           allow_partial=True)
 
 
-def place(output, patch, r, c, weight=None, denominator=None, trim=0):
-    r0, c0 = max(r + trim, 0), max(c + trim, 0)
-    r1, c1 = min(r + T - trim, N), min(c + T - trim, N)
-    sr, sc = slice(r0-r, r1-r), slice(c0-c, c1-c)
-    if weight is None:
-        output[r0:r1, c0:c1] = patch[sr, sc]
-    else:
-        w = weight[sr, sc]
-        output[r0:r1, c0:c1] += patch[sr, sc] * w
-        denominator[r0:r1, c0:c1] += w
 
 
-def jump_rms(error, cuts):
-    jumps = [error[x, :] - error[x-1, :] for x in cuts]
-    jumps += [error[:, x] - error[:, x-1] for x in cuts]
-    return float(np.sqrt(np.mean(np.square(np.stack(jumps)))))
 
 
-def metrics(field, full, target):
-    intensity, reference = np.abs(field)**2, np.abs(full)**2
-    error = intensity.astype(np.float64) - reference
-    near = np.zeros((N, N), dtype=bool)
-    for x in range(T, N, T):
-        near[x-4:x+4, :] = True
-        near[:, x-4:x+4] = True
-    return dict(mse_vs_full=float(np.mean(error**2)),
-                mse_vs_target=float(np.mean((intensity.astype(np.float64)-target)**2)),
-                mean_intensity=float(intensity.mean()),
-                total_intensity_ratio_to_full=float(intensity.sum()/reference.sum()),
-                residual_jump_rms_at_original_64_grid=jump_rms(error, [64,128,192]),
-                residual_jump_rms_at_shifted_grid=jump_rms(error, [32,96,160,224]),
-                residual_mse_boundary_band_4px=float(np.mean(error[near]**2)),
-                residual_mse_elsewhere=float(np.mean(error[~near]**2)),
-                intensity_bias_per_tile=[[float(error[r:r+T,c:c+T].mean())
-                    for c in range(0,N,T)] for r in range(0,N,T)])
 
 
 def frozen_mask_overlap_check(field, model=None, original_patch=None):
@@ -97,6 +67,10 @@ def frozen_mask_overlap_check(field, model=None, original_patch=None):
                 same_pair_masks_relative_complex_difference=frozen_error,
                 true_shift_phase_preserved=True,
                 interpretation='Freezing only the mask removes overlapping-window inconsistency; not an accuracy guarantee or a proposed global frozen-mask method')
+
+
+def metrics(field, full, target):
+    return boundary_metrics(field, full, target, tile_size=T)
 
 
 def evaluate(name, field, target):

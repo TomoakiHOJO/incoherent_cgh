@@ -262,3 +262,76 @@ def backward_pass(
 
     log_amplitude_gradient = amplitude * amplitude_gradient
     return phase_gradient, log_amplitude_gradient.reshape(amplitude.shape)
+
+
+def optimize_manual_full_field(
+    target_intensity: torch.Tensor,
+    config: TiledInverseRamConfig,
+    *, learning_rate, steps,
+) -> tuple[
+    torch.nn.Parameter,
+    torch.nn.Parameter,
+    list[float],
+    list[float],
+]:
+    """Run Forward, explicit-adjoint Backward, and Adam in that order."""
+    phi = torch.nn.Parameter(
+        2 * torch.pi * torch.rand(
+            (config.n, config.n),
+            dtype=torch.float32,
+            device=target_intensity.device,
+        )
+    )
+    log_amplitude = torch.nn.Parameter(
+        torch.tensor(
+            0.0, dtype=torch.float32, device=target_intensity.device
+        )
+    )
+    optimizer = torch.optim.Adam([phi, log_amplitude], lr=learning_rate)
+    loss_history: list[float] = []
+    amplitude_history: list[float] = []
+
+    for step in range(steps):
+        optimizer.zero_grad()
+        with torch.no_grad():
+            amplitude = torch.exp(log_amplitude)
+            output_field = forward_pass(phi, amplitude, config)
+            loss, output_gradient = loss_and_output_gradient(
+                output_field, target_intensity
+            )
+            phase_gradient, log_amplitude_gradient = backward_pass(
+                phi,
+                amplitude,
+                output_gradient,
+                config,
+            )
+
+        phi.grad = phase_gradient
+        log_amplitude.grad = log_amplitude_gradient
+        optimizer.step()
+
+        loss_history.append(loss.item())
+        amplitude_history.append(torch.exp(log_amplitude).item())
+        if step % 100 == 0 or step == steps - 1:
+            print(
+                f"step {step:4d}, "
+                f"loss = {loss.item():.6f}, "
+                f"amplitude = {torch.exp(log_amplitude).item():.6f}"
+            )
+
+    return phi, log_amplitude, loss_history, amplitude_history
+
+
+@torch.no_grad()
+def reconstruct(
+    phi: torch.Tensor,
+    log_amplitude: torch.Tensor,
+    target_intensity: torch.Tensor,
+    config: TiledInverseRamConfig,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return final amplitude, reconstructed intensity, and MSE loss."""
+    amplitude = torch.exp(log_amplitude)
+    output_field = forward_pass(phi, amplitude, config)
+    intensity = output_field.abs().square()
+    loss = (intensity - target_intensity).square().mean()
+    return amplitude, intensity, loss

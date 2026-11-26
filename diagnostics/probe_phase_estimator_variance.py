@@ -10,19 +10,20 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.study_phase_intensity_losses import make_model,draw_mask,SOURCE,COUNTS,waves
+from optics.incoherent import random_wavefronts_on_device as waves
+from optics.incoherent_phase_estimators import PhaseTileIntensityEstimator
+from optics.incoherent_sampling import draw_mask
+
+SOURCE = ROOT / 'outputs_inc/asm_matched_tile_exposure_300_20261117'
+COUNTS = (16, 8, 4, 2)
+
+
+def make_model():
+    return PhaseTileIntensityEstimator(256, 64, 633e-9, 1e-5, .03, .05, device='cuda')
 from optics.incoherent_sampling_moments import unbiased_subset_intensity
+from optics.sampling_statistics import Moments
 
 
-class Moments:
-    def __init__(self):self.count=0;self.mean=None;self.m2=None
-    def add(self,value):
-        value=value.detach().double()
-        self.count+=1
-        if self.mean is None:
-            self.mean=value.clone();self.m2=torch.zeros_like(value);return
-        delta=value-self.mean;self.mean.add_(delta/self.count);self.m2.add_(delta*(value-self.mean))
-    def variance(self):return self.m2/(self.count-1)
 
 
 def main(args):

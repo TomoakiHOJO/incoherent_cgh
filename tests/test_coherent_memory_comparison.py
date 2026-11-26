@@ -5,7 +5,7 @@ import torch
 
 from optics.asm_memory_comparison import ComparisonConfig
 from optics.coherent_memory_comparison import MatchedCoherentComparison
-from optics.tilewise_cgh import window_at
+from optics.tile_support import window_at
 from test_asm_memory_comparison import DEVICES, standard_linear, standard_shifted
 
 

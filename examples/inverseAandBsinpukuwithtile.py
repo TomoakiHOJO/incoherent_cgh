@@ -1,6 +1,7 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -9,6 +10,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from optics.coherent_inverse import coherent_two_screen_step
 from optics.shifted_asm import TiledShiftedAngularSpectrum
 from optics.experiment_utils import get_output_directory
 from optics.image_metrics import (
@@ -123,27 +125,12 @@ amplitude_history = []
 # -----------------------------------------------------------------------------
 # 5. 位相と振幅を同時最適化
 # -----------------------------------------------------------------------------
+training_buffers = SimpleNamespace()
 for step in range(NUM_ITERS):
-    optimizer.zero_grad()
-
-    amplitude = torch.exp(log_amplitude)
-
-    # 振幅一定・位相可変の入力光
-    field_at_slm = amplitude * torch.exp(1j * phi)
-
-    field_at_screen_A = propagation_A(field_at_slm)
-    field_at_screen_B = propagation_B(field_at_slm)
-
-    screen_intensity_A = torch.abs(field_at_screen_A) ** 2
-    screen_intensity_B = torch.abs(field_at_screen_B) ** 2
-
-    loss_A = mean_squared_error(target_intensity_A, screen_intensity_A)
-    loss_B = mean_squared_error(target_intensity_B, screen_intensity_B)
-
-    loss = loss_A + loss_B
-
-    loss.backward()
-    optimizer.step()
+    loss, loss_A, loss_B = coherent_two_screen_step(
+        optimizer, phi, propagation_A, propagation_B,
+        target_intensity_A, target_intensity_B, training_buffers, log_amplitude=log_amplitude,
+    )
 
     loss_history.append(loss.item())
     amplitude_history.append(torch.exp(log_amplitude).item())

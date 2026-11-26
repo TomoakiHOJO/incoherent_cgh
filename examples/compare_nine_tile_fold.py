@@ -27,7 +27,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import optics.shifted_asm as shifted
-from verify_dc_nine_quarters import inclusive_mask, full_asm, relative_error
+from utils.optical_reference import inclusive_mask, full_asm, relative_error
 
 SINGLE = ROOT/"outputs/compare_single_tile_constant_shifted_asm"
 UNIFORM = ROOT/"outputs/verify_dc_nine_quarters"

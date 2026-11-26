@@ -22,12 +22,13 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.study_phase_u_statistic import save,read,status,stamp,metadata,copy_to_drive
-from example_inc.study_phase_intensity_losses import evaluate,waves,draw_mask
-from example_inc.compare_two_plane_subsampling_study import write_csv
+from optics.incoherent_sampling import draw_two_plane_masks, two_plane_u_backward
+from utils.study_io import save, read, status, stamp, metadata, copy_to_drive
+from optics.incoherent_sampling import evaluate_estimator as evaluate
+from optics.incoherent import random_wavefronts_on_device as waves
+from utils.study_io import write_csv
 from optics.incoherent import projected_step
 from optics.phase_utils import make_initial_phase
-from optics.incoherent_phase_estimators import residual_u_statistic
 from optics.incoherent_two_plane_estimators import TwoPlaneTileIntensityEstimator
 
 K=4
@@ -49,16 +50,8 @@ def model():
     return TwoPlaneTileIntensityEstimator(256,64,633e-9,1e-5,.03,.05,device='cuda')
 
 
-def ids_for(case,g1,g2,m=50):
-    a=[draw_mask(g1,K) for _ in range(m)] if case!='phase_only' else None
-    p=[draw_mask(g2 if case=='both_planes' else g1,K) for _ in range(m)] if case!='amplitude_only' else None
-    return a,p
-
-
-def estimates(optics,a,p,w,ids,batch,wave_batch=None):
-    if wave_batch is not None:
-        return optics.estimates_checkpointed(a,p,w,amplitude_ids=ids[0],phase_ids=ids[1],amplitude_batch=batch,wave_batch=wave_batch)
-    return optics.estimates(a,p,w,amplitude_ids=ids[0],phase_ids=ids[1],amplitude_batch=batch)
+def ids_for(case, g1, g2, m=50):
+    return draw_two_plane_masks(case, g1, g2, m, K)
 
 
 def setup(root):
@@ -110,7 +103,7 @@ def probe_one(root,case,batch,wave_batch=None):
         if step==2:torch.cuda.reset_peak_memory_stats()
         torch.cuda.synchronize();started=time.perf_counter()
         ids=ids_for(case,m1,m2);w=waves(50,256,g,'cuda');opt.zero_grad(set_to_none=True)
-        y=estimates(optics,a,p,w,ids,batch,wave_batch);loss=residual_u_statistic(y,target);loss.backward()
+        loss, y = two_plane_u_backward(optics, a, p, w, target, ids, batch, wave_batch)
         if step==0:
             sample=(y.detach().cpu(),a.grad.detach().cpu(),p.grad.detach().cpu())
         projected_step(opt,a,p);torch.cuda.synchronize()
@@ -222,7 +215,7 @@ def train_case(root,case,profile):
         if ids[1] is not None:count_p+=np.bincount(np.asarray(ids[1]).ravel(),minlength=16)
         w=waves(50,256,g,'cuda');opt.zero_grad(set_to_none=True)
         opt.param_groups[0]['lr']=.025*(1+math.cos(math.pi*(step-1)/(budget-1)))
-        y=estimates(optics,a,p,w,ids,batch,wave_batch);loss=residual_u_statistic(y,target);loss.backward()
+        loss, y = two_plane_u_backward(optics, a, p, w, target, ids, batch, wave_batch)
         if not bool(torch.isfinite(loss)&torch.isfinite(a.grad).all()&torch.isfinite(p.grad).all()):
             raise RuntimeError(f'Nonfinite {case} at{step}')
         running[0]+=loss.detach().float();running[1]+=(loss.detach()<0).float()
@@ -245,7 +238,7 @@ def train_case(root,case,profile):
 
 
 def report(root):
-    from example_inc.summarize_hologram_sampling_study import plt
+    from utils.study_figures import plt
     status(root,'generating_results_and_figures')
     images=root/'images';images.mkdir(exist_ok=True);target=np.load(root/'target.npy')
     results=[];histories={}

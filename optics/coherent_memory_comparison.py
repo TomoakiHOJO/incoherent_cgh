@@ -8,7 +8,7 @@ from optics.cgh_comparison_state import CoherentComparisonState
 from optics.incoherent_tile_propagation import IncoherentTilePropagation
 from optics.propagation import MemoryEfficientAngularSpectrum
 from optics.tile_support import supported_inputs, support_radius
-from optics.tilewise_cgh import window_at
+from optics.tile_support import window_at
 
 
 class MatchedCoherentComparison:
@@ -20,7 +20,8 @@ class MatchedCoherentComparison:
         if (method == "shifted_ssd") != (directory is not None):
             raise ValueError("Only shifted_ssd requires an SSD scratch directory")
         self.config, self.method, self.device = config, method, torch.device(device)
-        self.state = CoherentComparisonState(config.size, config.tile, device,
+        processing_side = config.size if method == "asm_gpu" else config.tile
+        self.state = CoherentComparisonState(config.size, processing_side, device,
                                              directory=directory, rate=config.rate)
         self.origins = tuple(product(range(0, config.size, config.tile), repeat=2))
         self.windows = self.state.windows
@@ -46,7 +47,13 @@ class MatchedCoherentComparison:
     def _observations(self, origin):
         if origin is None:
             return self.origins
-        if origin not in self.origins:
+        if self.method == "asm_gpu":
+            n, t = self.config.size, self.config.tile
+            valid = (len(origin) == 2 and all(isinstance(x, int) and 0 <= x <= n-t and x % t == 0
+                                             for x in origin))
+        else:
+            valid = origin in self.origins
+        if not valid:
             raise ValueError("Use an aligned, in-bounds T×T patch")
         return (origin,)
 
@@ -83,11 +90,8 @@ class MatchedCoherentComparison:
         n, t = self.config.size, self.config.tile
         amplitude = self.state.read("log_amplitude", ()).exp()
         if self.method == "asm_gpu":
-            field = torch.empty((n, n), dtype=torch.complex64, device=self.device)
-            for window in self.windows:
-                value = torch.exp(1j*self.state.read("phase", window)).mul_(amplitude)
-                field[window].copy_(value)
-                del value
+            full = (slice(None), slice(None))
+            field = torch.exp(1j*self.state.read("phase", full)).mul_(amplitude)
             return self.stage.propagate_manual(field)
         field = torch.zeros((t, t), dtype=torch.complex64, device=self.device)
         for inp, window in self._inputs(origin):
@@ -138,7 +142,13 @@ class MatchedCoherentComparison:
                 del piece
             gradient = self.stage.propagate_manual(output, adjoint=True)
             del output
-            groups = ((None, None, zip(self.origins, self.windows)),)
+            full = (slice(None), slice(None))
+            value = torch.exp(-1j*self.state.read("phase", full)).mul_(amplitude).mul_(gradient)
+            self.state.add(0, full, value.imag)
+            self.state.add(1, (), value.real.sum())
+            del gradient, value
+            self.state.finish_gradients()
+            return
         else:
             groups = ((position, residual, self._inputs(position)) for position in self._observations(origin))
         for position, patch_residual, inputs in groups:
@@ -148,8 +158,7 @@ class MatchedCoherentComparison:
                     _, patch_residual = self._loss(output, position, self.config.size**2)
                 output.mul_(patch_residual).mul_(2)
             for inp, window in inputs:
-                g = (gradient[window] if self.method == "asm_gpu" else
-                     self.stage.tile_pair(output, inp, position, adjoint=True))
+                g = self.stage.tile_pair(output, inp, position, adjoint=True)
                 value = torch.exp(-1j*self.state.read("phase", window)).mul_(amplitude).mul_(g)
                 self.state.add(0, window, value.imag)
                 self.state.add(1, (), value.real.sum())

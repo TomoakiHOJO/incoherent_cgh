@@ -12,6 +12,7 @@ from torch import nn
 
 from optics.propagation import AngularSpectrum
 from optics.incoherent_tile_propagation import IncoherentTilePropagation
+from optics.incoherent_phase_estimators import residual_u_statistic
 from optics.incoherent_sampling_moments import unbiased_subset_intensity
 
 
@@ -153,3 +154,21 @@ class CoherentTileMaskEstimator(nn.Module):
     @torch.no_grad()
     def reference_intensity(self, phase, log_amplitude=None):
         return self._propagate(self.field(phase, log_amplitude), evaluation=True).abs().square()
+
+
+def sample_coherent_masks(rng, count, retained, *, tile_count):
+    """Draw masks in historical order, with no RNG use for full retention."""
+    if retained == tile_count:
+        return [list(range(tile_count))] * count
+    return [rng.sample(range(tile_count), tile_count)[:retained] for _ in range(count)]
+
+
+def mask_estimation_loss(model, phase, target, masks, log_amplitude, method):
+    """Evaluate the selected coherent mask objective with its original reduction."""
+    if method == 'corrected_u2' or method == 'corrected_mse':
+        images = model.corrected_intensity_estimates(
+            phase, masks, log_amplitude, share_tile_fields=False,
+        )
+        loss = residual_u_statistic(images, target) if method == 'corrected_u2' else (images[0] - target).square().mean()
+        return loss, images
+    return model.objective(phase, target, masks, log_amplitude), None

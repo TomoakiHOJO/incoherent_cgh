@@ -16,48 +16,19 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from example_inc.compare_asm_plane_subsampling import waves
-from example_inc.compare_two_plane_subsampling_study import metadata, save_json, write_csv
+from optics.propagation_metrics import fixed_fields_diagnostic, image_diagnostics, mean_image
+from optics.incoherent import random_wavefronts_on_device as waves
+from utils.study_io import metadata, save_json, write_csv
 from optics.image_utils import load_target_intensity
 from optics.incoherent import projected_step
 from optics.phase_utils import make_initial_phase
 from optics.tile_grid_propagation import CachedFullASM, CachedLatticeShiftedASM, ManualTwoPlane
 
 
-@torch.no_grad()
-def mean_image(model, a, p, *, count=300, batch=4, seed=44):
-    rng = torch.Generator(device=a.device).manual_seed(seed)
-    image = torch.zeros_like(a)
-    for start in range(0, count, batch):
-        m = min(batch, count-start)
-        w = waves(m, len(a), rng, a.device)
-        image.add_(model.intensity(a, p, w), alpha=m/count)
-    return image
 
 
-def image_diagnostics(predicted, reference):
-    x, y = predicted.double(), reference.double()
-    gain = (x*y).sum() / x.square().sum().clamp_min(1e-30)
-    scale = y.square().sum().clamp_min(1e-30)
-    return dict(mean_ratio=float(x.mean()/y.mean()),
-                nmse=float((x-y).square().sum()/scale),
-                best_scalar_gain=float(gain),
-                scalar_matched_nmse=float((gain*x-y).square().sum()/scale))
 
 
-@torch.no_grad()
-def fixed_fields_diagnostic(model, full, a, p, batch=4, count=30):
-    rng = torch.Generator(device=a.device).manual_seed(44)
-    values = dict(zh_num=0., zh_den=0., z1_num=0., z1_den=0., final_num=0., final_den=0.)
-    for start in range(0, count, batch):
-        w = waves(min(batch,count-start), len(a), rng, a.device)
-        v, u, q = model.fields(a,p,w)
-        vr, ur, _ = full.fields(a,p,w)
-        isolated = model.z1(vr*q)
-        for key,x,y in (('zh',v,vr),('z1',isolated,ur),('final',u,ur)):
-            values[key+'_num'] += float((x-y).abs().square().double().sum())
-            values[key+'_den'] += float(y.abs().square().double().sum())
-    return {key+'_field_nmse':values[key+'_num']/values[key+'_den'] for key in ('zh','z1','final')}
 
 
 @torch.no_grad()

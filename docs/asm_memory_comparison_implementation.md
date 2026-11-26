@@ -120,11 +120,32 @@ allocator統計が主要指標で、追跡リストを理論的な最小必要�
 ## 検証
 
 ```bash
-.venv/bin/python -m pytest -q tests/test_asm_memory_comparison.py tests/test_ssd_tilewise_cgh.py
+.venv/bin/python -m pytest -q tests/test_asm_memory_comparison.py tests/test_coherent_memory_comparison.py
 ```
 
 各方式の手動微分を、そのHと通常のPyTorch FFTから構成したautograd基準に比較する。
+旧SSDの回帰テストと再現手順は [archive](../archive/README.md) を参照。
 GPU/SSD shifted間は複数反復の勾配・全Adam状態・パラメータを比較する。
 通常ASMとshiftedの完全一致は要求しない。
 追加テストはRとTの分離、ランダム/一様位相、パッチ/全観測、スキップ有無、
 Nyquist境界、判定不可時のfallback、勾配領域再利用、更新の全体バリアを含む。
+
+
+## 2026-11-26: 通常ASMをN×N単位で実行
+
+通常ASMでは、Tは観測パッチを指定するためだけに使う。入力場構築、位相乗算、
+位相・振幅勾配の計算・積算、Adamのモーメント更新・パラメータ更新・射影はN×N単位。
+全勾配の完成→両パラメータの全モーメント更新→パラメータ更新という順序は維持する。
+コヒーレント通常ASMの全体振幅勾配も、全面の寄与から1回で和を計算する。
+
+乱数の生成規則は変えない。同じR領域seedで波面を生成し、通常ASMでは各R領域を
+1回ずつ生成してN×Nへ組み立てる。a*wとして使用後に解放し、逆伝播では再生成する。
+TがRより小さい場合の同じR領域の重複生成をなくす。shifted側の生成・省略・積算方式は維持。
+
+通常ASMのAdam分母や位相乗算の一時領域もN由来になるため、旧ピーク値の使い回しは不可。
+result.jsonのexecution_layoutにelementwise_side、adam_side、random_generation_region、
+observation_side、改訂識別子を記録する。既定のパッチ比較は両方式とも同じパッチ内MSEであり、
+通常ASMの出力を全面伝播後に切り出す。全面観測は引き続き--observation fullで別条件とする。
+
+元仕様書の「通常ASMもT単位でAdam・小領域勾配を処理する」という部分に対する、
+ユーザー指示による実装方針の更新。旧実験の記録は変更しない。

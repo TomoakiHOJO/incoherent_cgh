@@ -12,6 +12,7 @@ import math
 
 import torch
 
+from optics.shifted_asm import TiledShiftedAngularSpectrum
 from optics.shifted_asm import (
     center_pad_shifted_asm_tile,
     shifted_asm_bandlimit_mask,
@@ -79,3 +80,43 @@ def shifted_asm_tile_adjoint(
 
     adjoint = torch.fft.ifft2(torch.fft.fft2(padded) * transfer)
     return adjoint[offset:offset + n, offset:offset + n]
+
+
+def tile_view(field: torch.Tensor, tile: int) -> torch.Tensor:
+    """(N,N) -> (K,T,T), ordered row-major, including a differentiable view."""
+    n = field.shape[0]
+    q = n // tile
+    return field.reshape(q, tile, q, tile).permute(0, 2, 1, 3).reshape(q*q, tile, tile)
+
+
+def assemble_tiles(tiles: torch.Tensor, n: int, tile: int) -> torch.Tensor:
+    q = n // tile
+    return tiles.reshape(q, q, tile, tile).permute(0, 2, 1, 3).reshape(n, n)
+
+
+@torch.no_grad()
+def discrete_adjoint(output_gradient: torch.Tensor, propagator: TiledShiftedAngularSpectrum) -> torch.Tensor:
+    """Apply P^H using the *same cached* transfer functions as Forward.
+
+    Input/output field and gradient convention: dL/dRe(U)+i*dL/dIm(U).
+    Working set is O(K * (pad*T)^2), not O(K^2 * (pad*T)^2).
+    """
+    n = propagator.field_size
+    t = propagator.tile_size
+    q = propagator.tiles_per_axis
+    k = q*q
+    f = propagator.pad_factor*t
+    offset = (f-t)//2
+    gj = tile_view(output_gradient, t)
+    padded = output_gradient.new_zeros((k, f, f))
+    padded[:, offset:offset+t, offset:offset+t] = gj
+    gj_spectra = torch.fft.fft2(padded)
+    gradients = []
+    # transfer_functions[j, i] is the multiplier in forward from input i to output j.
+    for i in range(k):
+        combined_spectrum = (
+            gj_spectra * propagator.transfer_functions[:, i].conj()
+        ).sum(dim=0)
+        gi_padded = torch.fft.ifft2(combined_spectrum)
+        gradients.append(gi_padded[offset:offset+t, offset:offset+t])
+    return assemble_tiles(torch.stack(gradients, dim=0), n, t)

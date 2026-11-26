@@ -774,7 +774,7 @@ def main() -> None:
                 "interval may be missed."
             ),
             "process_isolation_requirement": (
-                "Run this script and tiled_shifted_asm_out_of_core.py in "
+                "Run this script and archive/examples/tiled_shifted_asm_out_of_core.py in "
                 "independent Python processes when comparing RSS."
             ),
         },

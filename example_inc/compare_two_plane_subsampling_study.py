@@ -1,13 +1,9 @@
 """Joint hologram thinning and shifted/full-ASM matched-exposure accuracy study."""
 import argparse
-import csv
-import hashlib
 import json
 import math
-import platform
 import random
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -17,31 +13,26 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.compare_asm_plane_subsampling import make_model, waves, evaluate
+from utils.study_io import metadata, save_json, write_csv
+from optics.incoherent import evaluate_reference_waves as evaluate, make_asm_incoherent_model, random_wavefronts_on_device as waves
 from optics.image_utils import load_target_intensity
 from optics.incoherent import projected_step
 from optics.phase_utils import make_initial_phase
 from optics.tile_grid_propagation import CachedFullASM, ManualTwoPlane, SelectedManualShifted
 
 
-def metadata():
-    sources=[Path(__file__),ROOT/'optics/tile_grid_propagation.py',ROOT/'optics/shifted_asm.py',
-             ROOT/'optics/incoherent_subsampled.py',ROOT/'optics/propagation.py']
-    return dict(commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-                git_status=subprocess.check_output(['git','status','--short'],text=True),
-                source_sha256={str(x.relative_to(ROOT)):hashlib.sha256(x.read_bytes()).hexdigest() for x in sources},
-                environment=platform.platform(),python=platform.python_version(),torch=str(torch.__version__),
-                cuda=torch.version.cuda,device=torch.cuda.get_device_name(),
-                driver=subprocess.check_output(['nvidia-smi','--query-gpu=driver_version','--format=csv,noheader'],text=True).strip())
+N, T = 256, 64
+SEED = 42
+M_TRAIN = 30
+WAVELENGTH = 633e-9
+PITCH = 10e-6
+ZH, Z1 = .03, .05
 
 
-def save_json(path,value):
-    path.write_text(json.dumps(value,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
-
-
-def write_csv(path,rows):
-    with path.open('w',newline='') as f:
-        writer=csv.DictWriter(f,fieldnames=rows[0].keys());writer.writeheader();writer.writerows(rows)
+def make_model(size, device):
+    return make_asm_incoherent_model(
+        size, device, wavelength=WAVELENGTH, pitch=PITCH, zh=ZH, z1=Z1,
+    )
 
 
 def run(args):

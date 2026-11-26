@@ -11,6 +11,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from optics.coherent_inverse import coherent_mse_step
 from optics.experiment_utils import coherent_adam_uses_fused, get_output_directory
 from optics.image_metrics import (
     compute_image_metrics,
@@ -99,22 +100,12 @@ amplitude_history = []
 # -----------------------------------------------------------------------------
 # 5. 位相と振幅を同時最適化
 # -----------------------------------------------------------------------------
+training_buffers = SimpleNamespace()
 for step in range(NUM_ITERS):
-    optimizer.zero_grad(set_to_none=True)
-
-    amplitude = torch.exp(log_amplitude)
-    field_at_slm = amplitude * torch.exp(1j * phi)
-
-    field_at_screen = propagation(field_at_slm)
-    if gradient_mode == "memory":
-        del field_at_slm
-    screen_intensity = torch.abs(field_at_screen) ** 2
-    loss = mean_squared_error(target_intensity, screen_intensity)
-    if gradient_mode == "memory":
-        del field_at_screen, screen_intensity
-
-    loss.backward()
-    optimizer.step()
+    loss = coherent_mse_step(
+        optimizer, phi, log_amplitude, propagation, target_intensity, training_buffers,
+        release_intermediates=gradient_mode == "memory", set_to_none=True,
+    )
 
     loss_history.append(loss.item())
     amplitude_history.append(torch.exp(log_amplitude).item())

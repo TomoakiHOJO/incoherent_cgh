@@ -11,7 +11,7 @@ from optics.asm_memory_comparison import ComparisonConfig, MatchedIncoherentComp
 from optics.cgh_comparison_state import ComparisonState, NAMES
 from optics.region_wavefront_replay import RegionWavefrontReplay
 from optics.tile_support import supported_inputs, support_radius
-from optics.tilewise_cgh import window_at
+from optics.tile_support import window_at
 
 DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
     not torch.cuda.is_available(), reason="CUDA unavailable"))]
@@ -78,6 +78,8 @@ def test_wavefront_regions_are_independent_of_access_order_and_propagation_tile(
         a = materialize_wave(wave, 16, 4, device)
         b = materialize_wave(wave, 16, 8, device)
         torch.testing.assert_close(a, b, rtol=0, atol=0)
+        torch.testing.assert_close(a, materialize_wave(wave, 16, 2, device), rtol=0, atol=0)
+        torch.testing.assert_close(a, wave[(slice(0, 16), slice(0, 16))], rtol=0, atol=0)
         reverse = torch.empty_like(a)
         for origin in reversed(tuple(product(range(0, 16, 8), repeat=2))):
             window = window_at(origin, 8)
@@ -98,7 +100,7 @@ def test_manual_gradients_and_adam_match_own_fft_autograd(tmp_path, device, meth
     model.state.initialize(target)
     if zero_phase:
         for window in model.windows:
-            model.state.write("phase", window, torch.zeros(8, 8, device=device))
+            model.state.write("phase", window, torch.zeros_like(model.state.read("phase", window)))
     full = (slice(None), slice(None))
     params = [model.state.read(name, full).clone().requires_grad_() for name in ("amplitude", "phase")]
     adam = torch.optim.Adam(params, lr=c.rate)
@@ -302,3 +304,61 @@ def test_production_iteration_never_calls_autograd(tmp_path, monkeypatch, device
             assert all(not value.requires_grad and value.grad_fn is None
                        for value in model.resident_tensors().values())
         assert model.state.iteration == 2
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("coherent", (False, True))
+def test_full_asm_processing_and_updates_are_independent_of_observation_tile(device, coherent, monkeypatch):
+    """Changing T must not partition dense physics, gradient sums, or Adam.
+
+    Full observation holds the objective fixed while T varies. Existing tests
+    independently verify the retained patch objective against FFT autograd.
+    """
+    from optics.coherent_memory_comparison import MatchedCoherentComparison
+    from optics.incoherent import _TiledWavefront
+    import optics.cgh_comparison_state as state_module
+
+    factory = MatchedCoherentComparison if coherent else MatchedIncoherentComparison
+    models = [factory(ComparisonConfig(16, t, 4, wavefronts=2), "asm_gpu", device)
+              for t in (2, 4, 8)]
+    for model in models:
+        model.state.initialize(np.full((16, 16), .5, dtype=np.float32))
+        model.prepare()
+        assert model.state.tile == 16
+        assert len(model.state.windows) == 1
+    counts = []
+    generate = _TiledWavefront.__getitem__
+    calls = 0
+
+    def counted_generation(self, window):
+        nonlocal calls
+        calls += 1
+        return generate(self, window)
+
+    def full_only(function):
+        def checked(*args, **kwargs):
+            assert args[0].shape in (torch.Size((16, 16)), torch.Size(()))
+            return function(*args, **kwargs)
+        return checked
+
+    monkeypatch.setattr(_TiledWavefront, "__getitem__", counted_generation)
+    monkeypatch.setattr(state_module, "update_adam_moments", full_only(state_module.update_adam_moments))
+    monkeypatch.setattr(state_module, "apply_adam_tile", full_only(state_module.apply_adam_tile))
+    generators = [torch.Generator().manual_seed(43) for _ in models]
+    for _ in range(3):
+        expected = None
+        for model, rng in zip(models, generators):
+            before = calls
+            source = model.source(rng)
+            loss, residual = model.forward(source, None)
+            model.backward(source, None, residual)
+            model.state.update_moments()
+            model.state.update_parameters()
+            counts.append(calls-before)
+            values = [loss, residual, *(value.clone() for value in model.state.arrays.values())]
+            if expected is None:
+                expected = values
+            else:
+                for actual, wanted in zip(values, expected):
+                    torch.testing.assert_close(actual, wanted, rtol=0, atol=0)
+    assert counts == [0 if coherent else 3*2*(16//4)**2]*9

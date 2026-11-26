@@ -17,10 +17,13 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from examples.study_coherent_mask_count import model, release, report
-from examples.study_coherent_phase_thinning import run_case, digest
-from diagnostics.probe_phase_estimator_variance import Moments
-from example_inc.study_phase_u_statistic import read, save, status, stamp, copy_to_drive
+from optics.coherent_mask_study import make_mask_count_model as model
+from utils.coherent_mask_figures import report
+from utils.study_io import release
+from utils.coherent_sampling_run import run_case
+from utils.study_io import digest
+from optics.sampling_statistics import Moments
+from utils.study_io import read, save, status, stamp, copy_to_drive
 
 
 def protected_files(root, bs):

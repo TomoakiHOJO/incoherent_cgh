@@ -10,9 +10,11 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.summarize_hologram_sampling_study import Report,plt
-from example_inc.study_phase_intensity_losses import METHODS,COUNTS
-from example_inc.compare_two_plane_subsampling_study import save_json,write_csv
+from utils.study_figures import equation
+from utils.study_figures import Report,plt
+METHODS = {'legacy': 'experiment1_legacy', 'pair_mse': 'experiment2_pair_mse', 'pair_cross': 'experiment3_pair_cross'}
+COUNTS = (16, 8, 4, 2)
+from utils.study_io import save_json,write_csv
 
 LABELS={'legacy':'① 従来','pair_mse':'② 項別補正＋MSE','pair_cross':'③ 項別補正＋残差積'}
 SHORT={'legacy':'① 従来','pair_mse':'② 項別補正','pair_cross':'③ 残差積'}
@@ -142,10 +144,6 @@ def shared(report,slide,root,name,*,y=190,h=440):
     slide['images'].append(dict(file=filename,x=64,y=y,w=1152,h=h))
 
 
-def equation(report,slide,name,text,*,y=200,height=130,size=28):
-    fig,ax=plt.subplots(figsize=(12,1.6));ax.axis('off')
-    ax.text(.5,.5,text,fontsize=size,ha='center',va='center',color='black')
-    report.figure(slide,name,fig,y=y,h=height)
 
 
 def build_deck(root,data,method):

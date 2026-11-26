@@ -18,7 +18,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from optics.experiment_utils import get_output_directory
 from optics.image_utils import load_target_intensity
 from optics.propagation import AngularSpectrum
-from optics.shifted_asm import shifted_asm_tile
+from optics.shifted_asm import assemble_shifted_sequential
 
 # Select the hologram version here: 1 = one plane, 2 = two planes.
 VERSION = 2
@@ -71,27 +71,15 @@ def tiles():
 
 
 def assemble_shifted(field: torch.Tensor, z: float) -> torch.Tensor:
-    pieces = tiles()
-    out = torch.zeros_like(field)
-    # Separate input and output loops to make each of 256 contributions explicit.
-    with torch.no_grad():
-        for k, (out_r, out_c, out_rs, out_cs) in enumerate(pieces):
-            target = torch.zeros((TILE, TILE), dtype=field.dtype, device=field.device)
-            for in_r, in_c, in_rs, in_cs in pieces:
-                dx = (out_r - in_r)*TILE*PITCH
-                dy = (out_c - in_c)*TILE*PITCH
-                target += shifted_asm_tile(
-                    field[in_rs, in_cs], wavelength=WAVELENGTH, z=z,
-                    pitch=PITCH, shift_x=dx, shift_y=dy,
-                    pad_factor=PAD_FACTOR, bandlimit=BANDLIMIT,
-                    mask_type=MASK_TYPE,
-                    boundary_weight=BOUNDARY_WEIGHT,
-                    mask_delta_pixels=MASK_DELTA_PIXELS,
-                    nyquist_average=NYQUIST_AVERAGE,
-                )
-            out[out_rs, out_cs] = target
-            print(f"z={z:.2f} m: output tile {k+1}/{len(pieces)}", flush=True)
-    return out
+    return assemble_shifted_sequential(
+        field, tile_size=TILE, wavelength=WAVELENGTH, z=z, pitch=PITCH,
+        pad_factor=PAD_FACTOR, bandlimit=BANDLIMIT, mask_type=MASK_TYPE,
+        boundary_weight=BOUNDARY_WEIGHT, mask_delta_pixels=MASK_DELTA_PIXELS,
+        nyquist_average=NYQUIST_AVERAGE,
+        progress=lambda index, total: print(
+            f"z={z:.2f} m: output tile {index}/{total}", flush=True,
+        ),
+    )
 
 
 def main():

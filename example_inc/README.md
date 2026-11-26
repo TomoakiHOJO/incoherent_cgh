@@ -1,5 +1,7 @@
 # インコヒーレント光の実験
 
+光学モデルや推定・評価の共通実装は [optics の実装案内](../optics/README.md) から探せます。この文書は実験の設定と実行方法を案内します。
+
 ## 距離と光学系
 
 | 表記 | 区間 | CLI | Python引数 |
@@ -108,7 +110,9 @@ CUDAでは両モードでfused Adamを使い、選択したモードと実効バ
 `--full-eval-interval` は更新何回ごとに全体評価するかを指定します（0で途中評価なし）。
 サンプリング用入口では既定100回ごとです。評価は学習の乱数列を進めません。
 
-### 全画面MSEとタイル単位のAdam
+### 全画面MSEとタイル単位のAdam（旧ベンチマーク）
+
+歴史的な設定です。実装と再現手順は [archive](../archive/README.md) を参照。
 
 `benchmark_tilewise_adam.py --mode full` は、画素ごとの振幅と位相について、
 全スクリーンタイル・全乱数波面の寄与をパラメータタイル1枚ずつ積算します。
@@ -120,11 +124,11 @@ CUDAでは両モードでfused Adamを使い、選択したモードと実効バ
 Adam書き込みを計測します。全画面の最適化更新回数としては数えません。
 
 ```bash
-.venv/bin/python example_inc/benchmark_tilewise_adam.py --mode capacity \
+.venv/bin/python archive/example_inc/benchmark_tilewise_adam.py --mode capacity \
   --size 16384 --tile-size 1024 --output outputs_inc/tilewise_adam/n16384_t1024.json
 ```
 
-### GPU勾配の保持方法を含む方式比較
+### GPU勾配の保持方法を含む方式比較（旧ベンチマーク）
 
 共通9枚と観測領域を厳密にそろえる新しい比較は
 `benchmark_matched_asm_memory.py`を使います。
@@ -132,7 +136,7 @@ Adam書き込みを計測します。全画面の最適化更新回数として�
 以下の従来ベンチマークとは条件を区別します。
 
 ```bash
-.venv/bin/python example_inc/benchmark_tilewise_cgh.py outputs_inc/tilewise_cgh_comparison
+.venv/bin/python archive/example_inc/benchmark_tilewise_cgh.py outputs_inc/tilewise_cgh_comparison
 ```
 
 コヒーレントでは通常ASMとC方式、インコヒーレントでは (通常ASM, 通常ASM)、
@@ -246,13 +250,13 @@ Z1には `target_minus_full_asm.npy` の別名も保存します。
 実装時の小規模確認結果 `outputs_inc/validation/inverse_asm_smoke/` は通常の実験結果と区別しています。
 
 
-### SSD退避付きの通常ASM
+### SSD退避付きの通常ASM（旧ベンチマーク）
 
 `benchmark_ssd_asm.py` は、1スクリーンのインコヒーレント逆設計で
 `(Zh, Z1) = (ASM, ASM)` のGPUピークを比較します。
 
 ```bash
-.venv/bin/python example_inc/benchmark_ssd_asm.py /tmp/ssd-asm-results
+.venv/bin/python archive/example_inc/benchmark_ssd_asm.py /tmp/ssd-asm-results
 ```
 
 SSD版はホログラム、ターゲット、強度残差、複素波面、勾配、Adam状態を
@@ -272,7 +276,7 @@ OSのページキャッシュを使います。各ステージの計測には、
 通常ASMとC方式、インコヒーレントは通常ASM／通常ASMと全タイル／C方式です。
 
 ```bash
-.venv/bin/python example_inc/benchmark_ssd_cgh.py /tmp/ssd-cgh-results
+.venv/bin/python archive/example_inc/benchmark_ssd_cgh.py /tmp/ssd-cgh-results
 ```
 
 C方式ではソフトマスクが全周波数で厳密に0となるタイル対だけを除外します。

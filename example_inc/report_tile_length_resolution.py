@@ -9,23 +9,11 @@ import numpy as np
 import torch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.summarize_hologram_sampling_study import Report,plt,read
-from example_inc.compare_tile_length_resolution import mean_image,image_diagnostics,fixed_fields_diagnostic,waves
-from example_inc.compare_two_plane_subsampling_study import save_json,write_csv
+from utils.study_figures import Report,plt,read
+from optics.propagation_metrics import fixed_fields_diagnostic, image_diagnostics, mean_image, stage_powers
+from utils.study_io import save_json,write_csv
 from optics.tile_grid_propagation import CachedFullASM,CachedLatticeShiftedASM,ManualTwoPlane
 from optics.phase_utils import make_initial_phase
-
-
-@torch.no_grad()
-def stage_powers(model,a,p,batch=4,count=30):
-    rng=torch.Generator(device=a.device).manual_seed(44)
-    power=dict(input=0.,zh=0.,screen=0.)
-    for start in range(0,count,batch):
-        w=waves(min(batch,count-start),len(a),rng,a.device)
-        v,u,_=model.fields(a,p,w)
-        for key,x in [('input',a*w),('zh',v),('screen',u)]:
-            power[key]+=float(x.abs().square().double().sum())/(count*a.numel())
-    return {key+'_mean_intensity_30':value for key,value in power.items()}
 
 
 @torch.no_grad()

@@ -8,9 +8,10 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.summarize_hologram_sampling_study import Report,plt
-from example_inc.report_phase_intensity_losses import equation
-from example_inc.study_phase_u_statistic import PREVIOUS,load_curve
+from utils.study_figures import Report,plt
+from utils.study_figures import equation
+from utils.study_io import load_curve
+PREVIOUS = Path(__file__).resolve().parents[1] / 'outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study'
 
 
 def read(path):return json.loads(path.read_text())

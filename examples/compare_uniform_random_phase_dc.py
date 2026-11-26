@@ -29,8 +29,9 @@ import torch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import optics.shifted_asm as shifted
+from optics.spectral_diagnostics import decomposition, local_spectra
 from optics.propagation import AngularSpectrum
-from verify_dc_nine_quarters import inclusive_mask, relative_error, output_tiles_to_plane
+from utils.optical_reference import inclusive_mask, relative_error, output_tiles_to_plane
 
 PLAN=ROOT/"diagnostics/random_phase_dc_20261028/experiment_plan.json"
 OUT=ROOT/"outputs/compare_uniform_random_phase_dc"
@@ -49,20 +50,8 @@ def statistics(values):
     return dict(n=len(a),mean=float(a.mean()),sd=float(a.std(ddof=1)),sem=float(a.std(ddof=1)/np.sqrt(len(a))),minimum=float(a.min()),maximum=float(a.max()))
 
 
-def local_spectra(field,t,pad_factor):
-    nt=field.shape[0]//t; m=t*pad_factor; off=(m-t)//2
-    tiles=field.reshape(nt,t,nt,t).permute(0,2,1,3).reshape(nt*nt,t,t)
-    padded=field.new_zeros((nt*nt,m,m));padded[:,off:off+t,off:off+t]=tiles
-    return torch.fft.fft2(padded)
 
 
-def decomposition(value,dc,region):
-    a,b=dc[region],(value-dc)[region]
-    dc_power=float(a.abs().square().mean());other=float(b.abs().square().mean())
-    cross=float((2*(a.conj()*b).real).mean());total=float(value[region].abs().square().mean())
-    assert abs(dc_power+other+cross-total)<5e-6
-    return dict(dc_mean_intensity=dc_power,non_dc_mean_intensity=other,interference=cross,total_mean_intensity=total,
-                net_non_dc_effect=other+cross,dc_only_power_over_total=dc_power/total)
 
 
 def measurements(value,reference,selected,energy):

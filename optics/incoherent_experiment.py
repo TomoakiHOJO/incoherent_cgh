@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from torch import nn
+from optics.patch_sampling import sample_screen_patches
 from optics.experiment_utils import get_output_directory
 from optics.image_metrics import compute_image_metrics, compute_intensity_statistics, json_safe_number
 from optics.image_utils import load_target_intensity
@@ -119,19 +120,6 @@ def model_from_args(args, *, reference=False):
         execution_mode=execution_mode).to(args.device)
 
 
-def sample_screen_patches(args, labels, generator):
-    """全波面・2回の伝播で共通の出力原点を選ぶ。パッチ乱数は照明と分離。"""
-    patches={}
-    for label in labels:
-        if patches and args.shared_patch_origin:
-            patches[label]=next(iter(patches.values()))
-        elif args.patch_sampling == 'grid':
-            values=torch.randint(args.size//args.tile_size,(2,),generator=generator)
-            patches[label]=tuple(int(value)*args.tile_size for value in values)
-        else:
-            values=torch.randint(1-args.tile_size,args.size,(2,),generator=generator)
-            patches[label]=tuple(int(value) for value in values)
-    return patches
 
 
 def inverse_run_config(args, output):

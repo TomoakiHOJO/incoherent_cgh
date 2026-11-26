@@ -68,36 +68,3 @@ class RssSampler:
     def current_rss_bytes(self) -> int:
         """Read current RSS without changing the sampled peak."""
         return int(self.process.memory_info().rss)
-
-
-def iteration_metrics(
-    step: int,
-    loss: float,
-    amplitude: float,
-    forward: dict[str, float],
-    backward: dict[str, float],
-    update_seconds: float,
-    total_seconds: float,
-    sampler: RssSampler,
-) -> dict[str, int | float]:
-    """Assemble one row in the established optimization CSV schema."""
-    return {
-        "iteration": step-1,
-        "loss": loss,
-        "amplitude": amplitude,
-        "forward_seconds": forward["total_seconds"],
-        "backward_seconds": backward["total_seconds"],
-        "adam_update_seconds": update_seconds,
-        "iteration_total_seconds": total_seconds,
-        "baseline_rss_bytes": sampler.baseline_rss_bytes,
-        "peak_rss_bytes": sampler.peak_rss_bytes,
-        "peak_additional_rss_bytes": max(
-            sampler.peak_rss_bytes-sampler.baseline_rss_bytes, 0
-        ),
-        "forward_input_read_seconds": forward["input_read_seconds"],
-        "forward_fft_seconds": forward["fft_seconds"],
-        "forward_output_write_seconds": forward["output_write_seconds"],
-        "backward_gradient_read_seconds": backward["gradient_read_seconds"],
-        "backward_adjoint_seconds": backward["adjoint_seconds"],
-        "backward_gradient_write_seconds": backward["gradient_write_seconds"],
-    }

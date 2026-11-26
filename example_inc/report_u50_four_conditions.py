@@ -12,16 +12,12 @@ from matplotlib import ticker
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from example_inc.summarize_hologram_sampling_study import plt
+from utils.u50_report_data import load_u50_runs, u50_specs
+from utils.study_figures import plt
 
 OLD = ROOT / 'outputs_inc/2026-11-24_u_statistic_50waves_plane_thinning'
 NEW = ROOT / 'outputs_inc/2026-11-24_u_statistic_50waves_both_k8'
-SPECS = [
-    ('amplitude4', OLD, 'amplitude_only', 4, 16, 8000, '#245B85'),
-    ('phase4', OLD, 'phase_only', 16, 4, 8000, '#C46A21'),
-    ('both4', OLD, 'both_planes', 4, 4, 32000, '#267760'),
-    ('both8', NEW, 'both_planes', 8, 8, 8000, '#914C92'),
-]
+SPECS = u50_specs(OLD, NEW)
 CONDITIONS = 'N=256、T=64、学習50波面、seed42。評価：全タイル・通常ASM/ASM・共通300波面。'
 NOTES = '両面4枚は32,000更新、他は8,000更新。学習率0.05→0のcosine減衰は各条件の最終更新まで。'
 COMPUTE_NOTE = '両面8枚のみcheckpoint再計算あり。時間・伝播回数に含む。学習時間は評価・保存を除く。'
@@ -36,43 +32,10 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+
+
 def load_runs(specs=None):
-    target = np.load(NEW / 'target.npy')
-    np.testing.assert_array_equal(target, np.load(OLD / 'target.npy'))
-    shared = ('n', 't', 'training_wavefronts', 'seeds', 'optimizer', 'evaluation',
-              'precision', 'optical_model', 'wavelength_nm', 'pitch_um', 'zh_mm',
-              'z1_mm', 'initial_amplitude', 'amplitude_bounds', 'initial_phase')
-    old_config, new_config = read(OLD / 'config.json'), read(NEW / 'config.json')
-    for key in shared:
-        assert old_config[key] == new_config[key], key
-    runs = []
-    for key, root, case, ka, kp, updates, color in SPECS if specs is None else specs:
-        source = root / case
-        result = read(source / 'result.json')
-        assert result['status'] == 'complete' and result['updates'] == updates
-        assert result['wavefronts'] == 50 and result['seed'] == 42
-        with (source / 'history.csv').open() as f:
-            history = [{k: float(v) for k, v in row.items() if v != ''}
-                       for row in csv.DictReader(f)]
-        steps = np.array([r['updates'] for r in history])
-        assert steps[0] == 0 and steps[-1] == updates
-        np.testing.assert_array_equal(steps, np.arange(0, updates + 1, 50))
-        for name in ('training_seconds', 'cumulative_propagations'):
-            assert np.all(np.diff([r[name] for r in history]) > 0), (key, name)
-        for name in ('eval_mse', 'intensity_ratio', 'training_seconds', 'cumulative_propagations'):
-            assert np.isclose(history[-1][name], result[name], rtol=1e-12), (key, name)
-        image = np.load(source / 'intensity.npy')
-        assert image.shape == target.shape and np.isfinite(image).all()
-        assert abs(float(((image - target) ** 2).mean()) - result['eval_mse']) < 1e-7
-        assert abs(float(image.mean() / target.mean()) - result['intensity_ratio']) < 2e-6
-        counts = result['counts']
-        actual = sum(v.get(name, 0) for scope, v in counts.items() if scope != 'evaluation'
-                     for name in ('zh_forward', 'z1_forward', 'zh_adjoint', 'z1_adjoint'))
-        assert actual == result['cumulative_propagations']
-        label = f'振幅{ka}枚 / 位相{kp}枚（{updates:,}更新）'
-        runs.append(dict(key=key, root=root, source=source, ka=ka, kp=kp,
-                         label=label, color=color, result=result, history=history))
-    return runs
+    return load_u50_runs(OLD, NEW, SPECS if specs is None else specs)
 
 
 def save_figure(fig, filename):

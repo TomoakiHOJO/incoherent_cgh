@@ -11,6 +11,7 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from optics.coherent_inverse import coherent_two_screen_step
 from optics.propagation import AngularSpectrum
 from optics.experiment_utils import get_output_directory
 from optics.image_metrics import (
@@ -23,7 +24,7 @@ from optics.image_utils import (
     mean_squared_error,
     prepare_intensity_for_display,
 )
-from optics.phase_utils import save_phase_hologram, wrap_phase_in_place_
+from optics.phase_utils import save_phase_hologram
 
 
 # -----------------------------------------------------------------------------
@@ -93,29 +94,12 @@ loss_history = []
 # -----------------------------------------------------------------------------
 # 5. 振幅を固定して位相を最適化する
 # -----------------------------------------------------------------------------
+training_buffers = SimpleNamespace()
 for step in range(NUM_ITERS):
-    optimizer.zero_grad()
-
-    field_at_slm = AMPLITUDE * torch.exp(1j * phi)
-
-    # 順伝搬
-    field_at_screen_A = propagation_A(field_at_slm)
-    field_at_screen_B = propagation_B(field_at_slm)
-
-    # スクリーン上の強度
-    screen_intensity_A = torch.abs(field_at_screen_A) ** 2
-    screen_intensity_B = torch.abs(field_at_screen_B) ** 2
-
-    loss_A = mean_squared_error(target_intensity_A, screen_intensity_A)
-    loss_B = mean_squared_error(target_intensity_B, screen_intensity_B)
-    loss = loss_A + loss_B
-
-    # 勾配計算
-    loss.backward()
-
-    # 位相だけを更新する。
-    optimizer.step()
-    wrap_phase_in_place_(phi)
+    loss, loss_A, loss_B = coherent_two_screen_step(
+        optimizer, phi, propagation_A, propagation_B,
+        target_intensity_A, target_intensity_B, training_buffers, amplitude=AMPLITUDE, wrap_phase=True,
+    )
 
     loss_history.append(loss.item())
 

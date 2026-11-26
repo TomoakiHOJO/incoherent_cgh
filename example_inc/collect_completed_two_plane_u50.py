@@ -12,7 +12,7 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.summarize_hologram_sampling_study import plt
+from utils.study_figures import plt
 
 
 LABELS={'amplitude_only':'振幅面のみ4枚','phase_only':'位相面のみ4枚','both_planes':'両面4枚ずつ'}

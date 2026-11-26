@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 import numpy as np
 import torch
-from examples.compare_sampled_input_tiles import SampledInputPropagation,sample_sequences
+from optics.sampled_shifted_asm import SampledInputPropagation,sample_sequences
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator
 
 torch.set_num_threads(1)

@@ -139,3 +139,19 @@ def prepare_intensity_for_display(
         raise ValueError(f"Invalid mode: {mode}")
 
     return np.clip(img, 0, 1)
+
+
+class TargetRows:
+    """Load and resize the red channel, and convert only the requested rows to float."""
+
+    def __init__(self, image_path, size):
+        with Image.open(image_path) as image:
+            red = image.convert("RGB").getchannel("R").resize(
+                (size, size), Image.Resampling.LANCZOS,
+            )
+            _, peak = red.getextrema()
+        self.values = np.asarray(red)
+        self.scale = np.float32(peak) / np.float32(255) + np.float32(1e-8)
+
+    def __getitem__(self, rows):
+        return self.values[rows].astype(np.float32) / np.float32(255) / self.scale

@@ -75,35 +75,11 @@ def _sync(device: str) -> None:
         torch.cuda.synchronize()
 
 
-def _make_full_asm(n: int, pad_factor: int, wavelength: float, pitch: float, z: float, device: str):
-    """Create centered zero-padded plain ASM, with cached H; no band-limit."""
-    import torch
-    from torch import nn
-    import torch.nn.functional as F
-
-    class CenterPaddedASM(nn.Module):
-        def __init__(self):
-            super().__init__()
-            m = n * pad_factor
-            fx = torch.fft.fftfreq(m, d=pitch, dtype=torch.float64)
-            FX, FY = torch.meshgrid(fx, fx, indexing="ij")
-            radicand = wavelength**(-2) - FX.square() - FY.square()
-            fz = torch.sqrt(torch.clamp(radicand, min=0))
-            h = torch.exp(1j * 2 * torch.pi * z * fz)
-            self.register_buffer("h", h.to(torch.complex64))
-            self.m = m
-
-        def forward(self, u):
-            a = (self.m - n) // 2
-            b = self.m - n - a
-            padded = F.pad(u, (a, b, a, b))
-            v = torch.fft.ifft2(torch.fft.fft2(padded) * self.h)
-            return v[a:a+n, a:a+n]
-
-    return CenterPaddedASM().to(device)
 
 
 def _trial(config: Config) -> dict:
+    from optics.asm_diagnostics import make_center_padded_asm as _make_full_asm
+    from optics.coherent_inverse_benchmark import benchmark_inverse_step
     import psutil
     import torch
     from utils.memory_monitor import RssSampler
@@ -171,96 +147,12 @@ def _trial(config: Config) -> dict:
         import random
         patch_rng = random.Random(config.seed)
         fixed_rng = random.Random(config.seed)
-        grid_count = config.n // config.tile_size
 
-        def one_step(step: int):
-            optim.zero_grad(set_to_none=True)
-            _sync(config.device)
-            t0 = time.perf_counter()
-            origin = None
-            if config.method == "tiled_manual":
-                with torch.no_grad():
-                    amplitude = torch.exp(log_amplitude)
-                    output = forward_pass(phi, amplitude, operator)
-                    residual = output.abs().square() - target
-                    loss = residual.square().mean()
-                _sync(config.device)
-                t1 = time.perf_counter()
-                with torch.no_grad():
-                    output_grad = ((4.0 / config.n**2) * residual * output).to(torch.complex64)
-                    phi_grad, log_amp_grad = backward_pass(phi, amplitude, output_grad, operator)
-                    phi.grad = phi_grad
-                    log_amplitude.grad = log_amp_grad
-                _sync(config.device)
-                t2 = time.perf_counter()
-            elif config.method in ("patch_fixed_manual", "patch_random_manual"):
-                if config.method == "patch_random_manual":
-                    top = patch_rng.randint(0, config.n - config.tile_size)
-                    left = patch_rng.randint(0, config.n - config.tile_size)
-                else:
-                    index = fixed_rng.randrange(grid_count * grid_count)
-                    top = (index // grid_count) * config.tile_size
-                    left = (index % grid_count) * config.tile_size
-                origin = [top, left]
-                with torch.no_grad():
-                    amplitude = torch.exp(log_amplitude)
-                    output = forward_patch_manual(
-                        phi, amplitude, top, left, operator
-                    )
-                    truth = target[
-                        top:top+config.tile_size,
-                        left:left+config.tile_size,
-                    ]
-                    residual = output.abs().square() - truth
-                    loss = residual.square().mean()
-                _sync(config.device)
-                t1 = time.perf_counter()
-                with torch.no_grad():
-                    output_grad = (
-                        (4.0 / config.tile_size**2) * residual * output
-                    ).to(torch.complex64)
-                    phi_grad, log_amp_grad = backward_patch_manual(
-                        phi, amplitude, output_grad, top, left, operator
-                    )
-                    phi.grad = phi_grad
-                    log_amplitude.grad = log_amp_grad
-                _sync(config.device)
-                t2 = time.perf_counter()
-            else:
-                amplitude = torch.exp(log_amplitude)
-                u = amplitude * torch.exp(1j * phi)
-                if config.method in ("full", "tiled_autograd", "tiled_sequential"):
-                    output = operator(u)
-                    truth = target
-                else:
-                    if config.method == "patch_random":
-                        top = patch_rng.randint(0, config.n - config.tile_size)
-                        left = patch_rng.randint(0, config.n - config.tile_size)
-                    else:
-                        index = fixed_rng.randrange(grid_count * grid_count)
-                        top = (index // grid_count) * config.tile_size
-                        left = (index % grid_count) * config.tile_size
-                    output = operator(u, top, left)
-                    truth = target[top:top+config.tile_size, left:left+config.tile_size]
-                    origin = [top, left]
-                loss = (output.abs().square() - truth).square().mean()
-                _sync(config.device)
-                t1 = time.perf_counter()
-                loss.backward()
-                _sync(config.device)
-                t2 = time.perf_counter()
-            optim.step()
-            _sync(config.device)
-            t3 = time.perf_counter()
-            return {
-                "iteration": step, "loss": float(loss.detach()),
-                "amplitude": float(log_amplitude.detach().exp()),
-                "forward_seconds": t1-t0,
-                "backward_seconds": t2-t1,
-                "adam_seconds": t3-t2,
-                "iteration_total_seconds": t3-t0,
-                "patch_origin": origin,
-            }
+        def one_step(step):
+            return benchmark_inverse_step(
+                step, config, optim, phi, log_amplitude, operator, target,
+                patch_rng, fixed_rng, _sync,
+            )
 
         init_time = time.perf_counter()-start
         post_init_rss = proc.memory_info().rss

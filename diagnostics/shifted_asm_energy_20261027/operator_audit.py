@@ -14,6 +14,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+from optics.spectral_diagnostics import power_gain
 from optics.shifted_asm import shifted_asm_frequency_grid, shifted_asm_bandlimit_mask, tiled_shifted_asm
 from optics.shifted_asm_patch import propagate_to_patch
 
@@ -110,17 +111,6 @@ def project_no_zero_lines(u):
     return assemble(tiles)
 
 
-def power_gain(op, projection=None, iterations=30):
-    torch.manual_seed(731)
-    u = torch.randn((N,N),dtype=torch.complex128)
-    for _ in range(iterations):
-        if projection:
-            u = projection(u)
-        u /= torch.linalg.vector_norm(u)
-        v = op.adjoint(op.apply(u))
-        u = projection(v) if projection else v
-    u /= torch.linalg.vector_norm(u)
-    return norm2(op.apply(u)), u
 
 
 @torch.no_grad()
@@ -192,8 +182,8 @@ def main():
                                            half_boundary_gain=norm2(half.apply(u))/norm2(u),
                                            common_kernel_gain=norm2(common.apply(u))/norm2(u)))
     for label,p in [("original",op),("half",half),("strict",strict),("common_kernel",common)]:
-        gain,u = power_gain(p)
-        proj_gain,v=power_gain(p,project_no_zero_lines)
+        gain,u = power_gain(p, field_size=N)
+        proj_gain,v=power_gain(p,project_no_zero_lines, field_size=N)
         results.setdefault("power_iteration",[]).append(dict(method=label,iterations=30,unconstrained_energy_gain=gain,
                                                                zero_lines_removed_energy_gain=proj_gain,
                                                                zero_lines_removed_residual=float((split(v).sum(-1).abs().max()+split(v).sum(-2).abs().max()))))

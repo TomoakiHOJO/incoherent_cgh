@@ -21,12 +21,16 @@ import matplotlib.pyplot as plt
 ROOT=Path(__file__).resolve().parents[2]
 OUT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
-from examples import tiled_shifted_asm as script
+from optics.shifted_asm import assemble_shifted_sequential
 from optics.propagation import AngularSpectrum
 from optics.shifted_asm import shifted_asm_frequency_grid,shifted_asm_bandlimit_mask
 
-N,T,PITCH,WL=script.N,script.TILE,script.PITCH,script.WAVELENGTH
-M=T*script.PAD_FACTOR
+N, T, PITCH, WL = 256, 64, 10e-6, 633e-9
+PAD_FACTOR = 2
+BANDLIMIT = True
+DATA_DIR = ROOT / "outputs/inverseAandBwithtile_random_patch2"
+DISTANCES = {"pepper": 0.03, "mandrill": 0.05}
+M = T * PAD_FACTOR
 OFFSET=(M-T)//2
 COORDS=[(r,c) for r in range(N//T) for c in range(N//T)]
 
@@ -97,22 +101,24 @@ def contributions(u,z):
 @torch.no_grad()
 def main():
     torch.set_num_threads(1)
-    current,amplitude=phase_and_amplitude(script.DATA_DIR)
-    cases={'current_script_slm':(current,amplitude,str(script.DATA_DIR)),
+    current,amplitude=phase_and_amplitude(DATA_DIR)
+    cases={'current_script_slm':(current,amplitude,str(DATA_DIR)),
            'flat_unit_amplitude':(torch.ones_like(current),1.,'synthetic')}
     older=ROOT/'data/propagation_slm'
     old,old_amplitude=phase_and_amplitude(older)
     cases['older_full_asm_slm']=(old,old_amplitude,str(older))
-    result={'script':str(Path(script.__file__)),
-            'settings':dict(n=N,tile=T,wavelength=WL,pitch=PITCH,pad_factor=script.PAD_FACTOR,
-                            bandlimit=script.BANDLIMIT,distances=script.DISTANCES),
+    result={'script':str(ROOT / "examples/tiled_shifted_asm.py"),
+            'settings':dict(n=N,tile=T,wavelength=WL,pitch=PITCH,pad_factor=PAD_FACTOR,
+                            bandlimit=BANDLIMIT,distances=DISTANCES),
             'cases':[]}
     plots=[]
     for name,(u,a,source) in cases.items():
         z=.03
         ref_prop,work,reference=reference_with_workgrid(u,z)
-        with contextlib.redirect_stdout(io.StringIO()):
-            actual=script.assemble_shifted(u,z)
+        actual = assemble_shifted_sequential(
+            u, tile_size=T, wavelength=WL, z=z, pitch=PITCH, pad_factor=PAD_FACTOR,
+            bandlimit=BANDLIMIT, mask_type="soft", mask_delta_pixels=16, nyquist_average=True,
+        )
         parts=contributions(u,z)
         tiled=parts['original'].sum(0)
         ref_parts=[]

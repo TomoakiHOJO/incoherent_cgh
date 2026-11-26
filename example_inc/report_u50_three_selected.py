@@ -15,9 +15,13 @@ from matplotlib import ticker
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.report_u50_four_conditions import load_runs, SPECS
-from example_inc.summarize_hologram_sampling_study import plt
-from example_inc.study_phase_u_statistic import copy_to_drive, status
+from utils.u50_report_data import load_u50_runs, u50_specs
+
+OLD = ROOT / 'outputs_inc/2026-11-24_u_statistic_50waves_plane_thinning'
+NEW = ROOT / 'outputs_inc/2026-11-24_u_statistic_50waves_both_k8'
+SPECS = u50_specs(OLD, NEW)
+from utils.study_figures import plt
+from utils.study_io import copy_to_drive, status
 
 ORDER=['phase4','amplitude4','both8']
 LABELS={'phase4':'位相面4枚（振幅面16枚）',
@@ -34,7 +38,7 @@ def main(args):
     root=args.output.resolve();root.mkdir(parents=True,exist_ok=True)
     images=root/'images';images.mkdir(exist_ok=True)
     specs={row[0]:row for row in SPECS}
-    runs=load_runs([specs[key] for key in ORDER])
+    runs=load_u50_runs(OLD, NEW, [specs[key] for key in ORDER])
     target=np.load(runs[0]['root']/'target.npy')
     summary=[];histories=[];hashes={};configs={}
     for run in runs:

@@ -592,3 +592,44 @@ class TiledShiftedAngularSpectrum(nn.Module):
             tile_size,
         )
         return tiled.permute(0, 2, 1, 3).reshape(expected_shape)
+
+
+@torch.no_grad()
+def assemble_shifted_sequential(
+    field: torch.Tensor,
+    *,
+    tile_size: int,
+    wavelength: float,
+    z: float,
+    pitch: float,
+    pad_factor: int = 2,
+    bandlimit: bool = True,
+    mask_type: str = "hard",
+    boundary_weight: float = 0.5,
+    mask_delta_pixels: float = 16.0,
+    nyquist_average: bool = False,
+    progress=None,
+) -> torch.Tensor:
+    """Accumulate input fields in row-major order for each output tile."""
+    n = field.shape[-1]
+    tiles = [
+        (row, col, slice(row * tile_size, (row + 1) * tile_size),
+         slice(col * tile_size, (col + 1) * tile_size))
+        for row in range(n // tile_size) for col in range(n // tile_size)
+    ]
+    out = torch.zeros_like(field)
+    for index, (out_row, out_col, out_rows, out_cols) in enumerate(tiles):
+        target = field.new_zeros((tile_size, tile_size))
+        for in_row, in_col, in_rows, in_cols in tiles:
+            target += shifted_asm_tile(
+                field[in_rows, in_cols], wavelength=wavelength, z=z, pitch=pitch,
+                shift_x=(out_row - in_row) * tile_size * pitch,
+                shift_y=(out_col - in_col) * tile_size * pitch,
+                pad_factor=pad_factor, bandlimit=bandlimit, mask_type=mask_type,
+                boundary_weight=boundary_weight, mask_delta_pixels=mask_delta_pixels,
+                nyquist_average=nyquist_average,
+            )
+        out[out_rows, out_cols] = target
+        if progress is not None:
+            progress(index + 1, len(tiles))
+    return out

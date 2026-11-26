@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.summarize_hologram_sampling_study import Report,read
+from utils.study_figures import Report,read
 
 MIT='https://ocw.mit.edu/courses/2-71-optics-spring-2009/bebe78c6a2ae2603a0d1a3ea85e0b4ca_MIT2_71S09_lec22.pdf'
 IPW='https://www150.statcan.gc.ca/n1/pub/12-001-x/2022001/article/00009/01-eng.htm'

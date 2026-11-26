@@ -1,6 +1,5 @@
 """Compare full and half-tile incoherent CGH training with all-tile evaluation."""
 import argparse
-import csv
 import hashlib
 import json
 import math
@@ -16,9 +15,13 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from examples.inverseAwithtile_random_patch2 import select_random_patch
+from optics.incoherent_sampling import sampled_patch_step
+from optics.sampling_statistics import plateau
+from utils.study_io import cuda_sync
+from optics.incoherent import evaluate_reference_waves as evaluate, random_wavefronts_on_device as waves
+from utils.study_io import write_csv as write_rows
+from optics.patch_sampling import sample_overlapping_patch as select_random_patch
 from optics.image_utils import load_target_intensity
-from optics.incoherent import projected_step, screen_mse_terms
 from optics.incoherent_subsampled import SubsampledIncoherentPropagation
 from optics.incoherent_tile_propagation import IncoherentTilePropagation
 from optics.phase_utils import make_initial_phase
@@ -31,15 +34,6 @@ INTERVAL=100
 MIN_STEPS=1200
 SEED=42
 SCALE=((N+T-1)/N)**2
-
-
-def cuda_sync(device):
-    if device == "cuda":
-        torch.cuda.synchronize()
-
-
-def waves(count, n, generator, device):
-    return torch.exp(2j*torch.pi*torch.rand((count,n,n),generator=generator,device=device))
 
 
 def check_optical_match(device):
@@ -78,34 +72,6 @@ def check_optical_match(device):
             result[f"{which}:{origin}"]=[float((x-y).abs().max().detach())
                                          for x,y in zip((actual,*ag),(expected,*eg))]
     return result
-
-
-@torch.no_grad()
-def evaluate(model, params, reference_waves, target):
-    prediction=target.new_zeros(target.shape)
-    for batch in reference_waves.split(M_TRAIN):
-        prediction.add_(model(*params, batch),alpha=len(batch)/len(reference_waves))
-    mse=(prediction-target).square().mean()
-    if not torch.isfinite(mse):
-        raise RuntimeError("Evaluation MSE is nonfinite")
-    return prediction,mse.item()
-
-
-def plateau(values):
-    # Compare adjacent 300-update windows on a fixed held-out full-screen set.
-    if len(values)<7:
-        return False
-    previous=np.mean(values[-6:-3])
-    recent=np.mean(values[-3:])
-    return bool(abs(recent-previous)/max(previous,1e-12)<.01
-                and np.ptp(values[-3:])/max(recent,1e-12)<.02)
-
-
-def write_rows(path, rows):
-    with path.open("w",newline="") as f:
-        writer=csv.DictWriter(f, fieldnames=rows[0].keys())
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def main(out,max_steps,device,compensate,learning_rate=.05,refine_from=None):
@@ -193,15 +159,12 @@ def main(out,max_steps,device,compensate,learning_rate=.05,refine_from=None):
         indices=torch.tensor(sorted(sample_rng.sample(range(model.count),model.count//2)),device=device)
         for key in modes:
             opt=opts[key]
-            opt.zero_grad(set_to_none=True)
-            prediction=model(*params[key],illumination,origin=origin,
-                amplitude_tiles=indices if key=="amplitude_half" else None,
-                phase_tiles=indices if key=="phase_half" else None)
-            if compensate and key!="full":
-                prediction=prediction*2
-            loss=screen_mse_terms(prediction,target,origin,scale=SCALE)[0]
-            loss.backward()
-            projected_step(opt,*params[key])
+            loss, prediction = sampled_patch_step(
+                model, opt, *params[key], illumination, target, origin,
+                amplitude_tiles=indices if key == "amplitude_half" else None,
+                phase_tiles=indices if key == "phase_half" else None,
+                gain=2 if compensate and key != "full" else None, scale=SCALE,
+            )
             accum[key]=accum[key]+loss.detach()
             del loss,prediction
         if step%INTERVAL==0:

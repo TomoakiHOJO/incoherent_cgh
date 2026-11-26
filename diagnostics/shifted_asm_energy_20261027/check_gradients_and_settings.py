@@ -60,25 +60,20 @@ for name in ["fixed","random"]:
         expected_random_patch_mse_if_crop_consistent=(weights*err).sum().item(),
         weight_sum=weights.sum().item(),interior_to_corner_weight_ratio=float(weights.max()/weights.min())))
 
-# Do not call the real optimization or write results. Restore all shared state.
-snap=shared.__dict__.copy()
-has_initial=hasattr(fixed,"INITIAL_PHASE")
-old_initial=getattr(fixed,"INITIAL_PHASE",None)
-captured={}
-try:
-    shared.INITIAL_PHASE="zero"
-    fixed.INITIAL_PHASE="random"
-    def capture():
-        captured["actual_initial_phase"]=shared.INITIAL_PHASE
-        captured["sampler_replaced"]=shared.select_random_patch is fixed.select_fixed_tile_patch
-    with patch.object(shared,"main",capture):
-        fixed.main()
-    captured["fixed_requested_initial_phase"]="random"
-    captured["sampler_still_replaced_after_fixed_main"]=shared.select_random_patch is fixed.select_fixed_tile_patch
-finally:
-    shared.__dict__.update(snap)
-    if has_initial:fixed.INITIAL_PHASE=old_initial
-    else:del fixed.INITIAL_PHASE
+# Intercept the fixed-grid runner before optimization and compare the settings.
+before = shared.select_random_patch
+captured = {}
+
+
+def capture(settings, *, patch_sampler):
+    captured["actual_initial_phase"] = settings.INITIAL_PHASE
+    captured["sampler_replaced"] = patch_sampler is fixed.select_fixed_tile_patch
+
+
+with patch.object(fixed, "INITIAL_PHASE", "random"), patch.object(fixed, "run_single_patch", capture):
+    fixed.main()
+captured["fixed_requested_initial_phase"] = "random"
+captured["sampler_still_replaced_after_fixed_main"] = shared.select_random_patch is not before
 result["shared_module_configuration"]=captured
 
 # Compare final-field patch losses on exactly the same sampled origins.

@@ -26,7 +26,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from example_inc.benchmark_ssd_cgh import TargetRows
+from optics.image_utils import TargetRows
 from optics._tile_adjoint_fft import TileAdjointFFT, _cufft
 from optics.asm_memory_comparison import ComparisonConfig, MatchedIncoherentComparison
 from optics.coherent_memory_comparison import MatchedCoherentComparison
@@ -140,6 +140,14 @@ def execute(args):
         torch.cuda.synchronize()
         # Same state after warmup, and no validation/initialization arrays remain.
         rng, patch_rng = torch.Generator().manual_seed(c.noise_seed), random.Random(c.patch_seed)
+        result["execution_layout"] = dict(
+            propagation="full N×N" if method == "asm_gpu" else "shifted T×T tiles",
+            elementwise_side=n if method == "asm_gpu" else t,
+            adam_side=model.state.tile,
+            random_generation_region=None if args.coherent else args.region,
+            observation_side=n if args.observation == "full" else t,
+            full_asm_revision="fullfield_2026-11-26" if method == "asm_gpu" else None,
+        )
         resident = model.resident_tensors()
         result["resident_arrays"] = [dict(name=name, shape=list(value.shape), dtype=str(value.dtype),
                                          storage_bytes=value.untyped_storage().nbytes(),

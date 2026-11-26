@@ -18,8 +18,9 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from examples.inverseAwithtile_random_patch2 import select_random_patch
-from optics.image_utils import load_target_intensity, overlapping_patch_mse
+from optics.coherent_inverse import coherent_patch_loss
+from optics.patch_sampling import sample_overlapping_patch as select_random_patch
+from optics.image_utils import load_target_intensity
 from optics.phase_utils import make_initial_phase
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator
 from optics.shifted_asm_patch_recompute import RecomputedPatchMSE
@@ -53,9 +54,7 @@ def trial(args, sampling, mode, phase_file):
     events = [torch.cuda.Event(enable_timing=True) for _ in range(4)]
 
     def direct_loss(origin):
-        field = log_amplitude.exp() * torch.exp(1j * phase)
-        output = propagation(field, *origin)
-        return overlapping_patch_mse(output.abs().square(), target, *origin)
+        return coherent_patch_loss(propagation, phase, log_amplitude, target, origin)
 
     def update(step, measure=False):
         if measure:

@@ -1,6 +1,10 @@
 # incoherent_cgh
 
-光の伝搬を PyTorch で計算するための小さなプロジェクトです。
+光の伝搬と CGH の逆設計を PyTorch で計算する研究リポジトリです。
+
+- **実験コードを自分で書く・パラメータを変える**ときは [CGH 実験の手引き](docs/experiment_coding_guide.md)。
+- **実装を調べる・再利用する**ときは [optics の実装案内](optics/README.md)。
+- **実験条件や実行コマンドを探す**ときは [実験の入口](PROJECT_MAP.md)。
 
 インコヒーレント光の新しい実験は [`example_inc/`](example_inc/README.md) にまとめています。
 ①の通常ASMによる、画素ごとの振幅・位相ホログラムの同時最適化は
@@ -9,21 +13,6 @@
 インコヒーレント実験では **Zh=振幅面→位相面、Z1/Z2=位相面→スクリーン1/2** に統一しています。
 各区間の通常ASM／shifted ASMを独立に選べます。出力パッチの確率的サンプリングは
 `example_inc/inverse_sampled_shifted_asm.py` から実行できます。2面目は `--z2` で有効になります。
-
-- `optics/propagation.py`: 角スペクトル法とフーリエ変換レンズ
-- `optics/incoherent.py`: 通常ASM／タイルshifted ASMの2ホログラム順モデル、保存ホログラム読込、ランダム波面生成、制約付き更新、分割評価
-- `example_inc/tiled_shifted_asm.py`: 保存済みの画素ごとの振幅・位相を使い、インコヒーレント光で通常ASMとタイルshifted ASMを比較
-- `example_inc/inverse_shifted_asm.py`: 両区間をタイルshifted ASMで伝播し、画素ごとの振幅・位相を同時最適化
-- `example_inc/inverse_sampled_shifted_asm.py`: スクリーンの出力パッチを確率的に選ぶ逆問題。Zh/Z1/Z2の方法を混在指定可能
-- `optics/incoherent_experiment.py`: インコヒーレント逆問題の共通引数・条件検証・結果保存
-- `optics/image_utils.py`: 目標強度画像の読み込み、MSE、表示用正規化
-- `optics/phase_utils.py`: 初期位相の生成、位相の折り返し、循環色表示、保存
-- `optics/experiment_utils.py`: コードごとの出力フォルダ作成
-- `examples/forward_propagation.py`: 円形開口を通った光の自由空間伝搬例
-- `examples/random_complex_amplitude.py`: 開口内の振幅と位相がばらつく場合の伝搬例
-- `examples/phase_to_image.py`: 保存した位相ホログラムを任意の z まで順伝搬させる例
-- `outputs/<コード名>/`: コードごとに分けた実行結果の保存先
-- `outputs_inc/<コード名>/`: `example_inc/` のインコヒーレント光の実験結果
 
 ## 実行方法
 
@@ -274,10 +263,10 @@ BOUNDARY_WEIGHT = 0.5        # hardの境界重み
 MASK_DELTA_PIXELS = 16.0    # soft / inwardの遷移半幅
 ```
 
-out-of-coreの順伝播・逆問題の実行コードでは、コマンドラインからも選べます。
+旧 out-of-core の順伝播・逆問題は [archive](archive/README.md) にあります。再現時はコマンドラインからマスクを選べます。
 
 ```bash
-python examples/tiled_shifted_asm_out_of_core.py --mask-type soft --mask-delta-pixels 16
-python examples/tiled_shifted_asm_out_of_core.py --mask-type hard --boundary-weight 1
-python examples/inverseAwithtile_out_of_core.py --mask-type inward --mask-delta-pixels 2
+python archive/examples/tiled_shifted_asm_out_of_core.py --mask-type soft --mask-delta-pixels 16
+python archive/examples/tiled_shifted_asm_out_of_core.py --mask-type hard --boundary-weight 1
+python archive/examples/inverseAwithtile_out_of_core.py --mask-type inward --mask-delta-pixels 2
 ```

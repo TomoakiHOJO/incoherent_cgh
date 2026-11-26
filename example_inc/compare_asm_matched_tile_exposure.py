@@ -15,13 +15,21 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from example_inc.compare_asm_plane_subsampling import (
-    M_TRAIN, N, PITCH, SEED, T, WAVELENGTH, ZH, Z1,
-    check_masking, evaluate, make_model, waves, write_rows,
+from optics.incoherent_sampling import masked_asm_step, tile_selection_mask
+from optics.incoherent import (
+    evaluate_reference_waves as evaluate, make_asm_incoherent_model, random_wavefronts_on_device as waves,
 )
+from utils.incoherent_checks import check_asm_masking
+from utils.study_io import write_csv as write_rows
 from optics.image_utils import load_target_intensity
-from optics.incoherent import projected_step
 from optics.phase_utils import make_initial_phase
+
+N, T = 256, 64
+SEED = 42
+M_TRAIN = 30
+WAVELENGTH = 633e-9
+PITCH = 10e-6
+ZH, Z1 = .03, .05
 
 TILES = (N//T)**2
 COUNTS = (8, 4, 2, 1)
@@ -31,8 +39,14 @@ LR_START = .05
 DEFAULT_EVAL_WAVEFRONTS = 300
 
 
+def make_model(size, device):
+    return make_asm_incoherent_model(
+        size, device, wavelength=WAVELENGTH, pitch=PITCH, zh=ZH, z1=Z1,
+    )
+
+
 def run(out, device, expected_selections, eval_every, seed, eval_wavefronts=DEFAULT_EVAL_WAVEFRONTS):
-    validation = check_masking(device)
+    validation = check_asm_masking(device, make_model, waves)
     out.mkdir(parents=True, exist_ok=False)
     budgets = {name: expected_selections*TILES//count for name, (_, count) in CONDITIONS.items()}
     source_paths = (
@@ -125,8 +139,7 @@ def run(out, device, expected_selections, eval_every, seed, eval_wavefronts=DEFA
             ids = drawn[:k]
             for tile in ids:
                 actual_counts[k][tile] += 1
-            coarse = torch.tensor([tile in ids for tile in range(TILES)],device=device)
-            masks[k] = coarse.reshape(axis,axis).repeat_interleave(T,0).repeat_interleave(T,1)
+            masks[k] = tile_selection_mask(ids, axis, T, device)
             if step==1:
                 assert torch.count_nonzero(masks[k]).item()==k*T*T
         if step<=budgets["full"]:
@@ -141,12 +154,10 @@ def run(out, device, expected_selections, eval_every, seed, eval_wavefronts=DEFA
             amplitude, phase = params[name]
             opt = optimizers[name]
             opt.param_groups[0]["lr"] = rate
-            opt.zero_grad(set_to_none=True)
-            intensity = model(amplitude*masks[k] if plane=="amplitude" else amplitude,
-                              phase,incident,phase_mask=masks[k] if plane=="phase" else None)
-            loss = (intensity*(TILES/k)-target).square().mean()
-            loss.backward()
-            projected_step(opt,amplitude,phase)
+            loss, intensity = masked_asm_step(
+                model, opt, amplitude, phase, incident, target,
+                plane=plane, mask=masks.get(k), gain=TILES / k,
+            )
             accumulation[name].add_(loss.detach())
             del loss,intensity
             if step%interval[name]==0:

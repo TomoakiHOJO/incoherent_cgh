@@ -12,8 +12,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from example_inc.summarize_hologram_sampling_study import Report, plt
-from example_inc.compare_two_plane_subsampling_study import save_json, write_csv
+from utils.study_figures import Report, plt
+from utils.study_io import save_json, write_csv
 
 
 def read(path):

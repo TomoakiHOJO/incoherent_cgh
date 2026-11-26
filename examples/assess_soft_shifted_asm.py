@@ -23,7 +23,7 @@ import torch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 import optics.shifted_asm as shifted
-from examples.verify_dc_nine_quarters import full_asm,relative_error
+from utils.optical_reference import full_asm, relative_error
 
 PLAN=ROOT/'diagnostics/soft_mask_feasibility_20261028/experiment_plan.json'
 OUT=ROOT/'outputs/assess_soft_shifted_asm'

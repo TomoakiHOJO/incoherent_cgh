@@ -14,7 +14,9 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from examples.compare_sampled_input_tiles import OUT,configure_font
+from utils.sampled_input_figures import configure_mac_sampling_font as configure_font
+
+OUT = ROOT / "outputs/input_tile_sampling_20261102"
 from optics.phase_utils import make_initial_phase
 
 

@@ -15,9 +15,15 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from example_inc.study_phase_u_statistic import (
-    train,save,read,status,stamp,metadata,copy_to_drive,PREVIOUS,load_curve,
-)
+from optics.incoherent_phase_estimators import PhaseTileIntensityEstimator
+from utils.phase_u_statistic_run import train_phase_u_statistic
+from utils.study_io import copy_to_drive, load_curve, metadata, read, save, stamp, status, write_csv
+
+PREVIOUS = ROOT / 'outputs_inc/2026-11-24_incoherent_phase_intensity_loss_study'
+
+
+def make_model():
+    return PhaseTileIntensityEstimator(256, 64, 633e-9, 1e-5, .03, .05, device='cuda')
 
 
 def prepare(parent,root):
@@ -51,7 +57,7 @@ def prepare(parent,root):
 
 
 def report(parent,root):
-    from example_inc.summarize_hologram_sampling_study import plt
+    from utils.study_figures import plt
     sources=[('III_B_100','③-B 50+50波面・8000更新',PREVIOUS/'experiment3_pair_cross/wavefronts50_study/experiment3_pair_cross/seed42/k4'),
              ('IV_A_30','④-A U30波面・8000更新',parent/'IV_A'),
              ('IV_B_100','④-B U100波面・8000更新',root/'IV_B')]
@@ -65,7 +71,6 @@ def report(parent,root):
             training_seconds=r['training_seconds'],cumulative_propagations=8000*per,
             peak_allocated_mib=r.get('peak_training_allocated_mib',r.get('peak_allocated_mib')),
             peak_reserved_mib=r.get('peak_training_reserved_mib',r.get('peak_reserved_mib')),source=str(path)))
-    from example_inc.compare_two_plane_subsampling_study import write_csv
     write_csv(root/'comparison.csv',rows);save(root/'comparison.json',rows)
     for x,y in [('updates','eval_mse'),('training_seconds','eval_mse'),('cumulative_propagations','eval_mse'),('updates','intensity_ratio')]:
         fig,ax=plt.subplots(figsize=(10,5.5))
@@ -117,7 +122,7 @@ def main(parent):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         try:
             setting=prepare(parent,root)
-            train(root,'IV_B',setting,replay_reference=parent/'IV_B')
+            train_phase_u_statistic(root, 'IV_B', setting, make_model=make_model, replay_reference=parent/'IV_B')
             status(root,'generating_comparisons');report(parent,root)
             copy_to_drive(root,destination_parent_name=parent.name)
             status(root,'complete',research_results_complete=True,cloud_sync='not independently verified')
