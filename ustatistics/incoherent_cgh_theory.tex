@@ -1,0 +1,742 @@
+% !TeX program = lualatex
+% Compile twice with LuaLaTeX (UTF-8).
+\documentclass[a4paper,11pt]{ltjsarticle}
+\usepackage[margin=24mm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,mathtools,bm,booktabs,array,tabularx}
+\usepackage{xcolor,fancyhdr,hyperref}
+\definecolor{navy}{HTML}{173B57}
+\definecolor{muted}{HTML}{506675}
+\hypersetup{colorlinks=true,linkcolor=navy,urlcolor=navy,citecolor=navy,pdftitle={インコヒーレントCGHの確率的最適化},pdfauthor={研究ノート}}
+\pagestyle{fancy}\fancyhf{}\lhead{\small\color{muted} インコヒーレントCGH / 理論ノート}\rhead{\small\color{muted} 2026.11.24}\cfoot{\thepage}
+\setlength{\parindent}{1em}\setlength{\parskip}{0.25em}
+\allowdisplaybreaks[2]
+\setlength{\emergencystretch}{1.5em}
+\newcommand{\E}{\mathbb E}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert_2}
+\newcommand{\ip}[2]{\left\langle #1,#2\right\rangle}
+\newcommand{\tht}{\bm\theta}
+\newcommand{\R}{\mathbb R}
+\newcommand{\C}{\mathbb C}
+\newcommand{\D}{\mathcal D}
+\newcommand{\Sset}{\mathcal S}
+\newcommand{\key}[1]{\par\medskip\noindent\textcolor{navy}{\textbf{#1}}\par\smallskip}
+\begin{document}
+\begin{center}
+{\small\color{muted} RESEARCH NOTES \quad / \quad STOCHASTIC OPTIMIZATION}\\[8pt]
+{\LARGE\bfseries インコヒーレントCGHの確率的最適化}\\[5pt]
+{\large タイル間引きの強度補正・不偏損失・U統計量・勾配分散}\\[8pt]
+{\small 2026年11月24日までの議論と数値実験の整理}
+\end{center}
+\noindent\rule{\linewidth}{0.6pt}
+\section*{このノートの目的}
+全ホログラム・無限ランダム波面で定義されるCGHの目的関数を，タイルと波面のサンプリングによって効率的に最適化する．そのために，(i) 強度推定のバイアス，(ii) 二乗誤差に混入する分散ペナルティ，(iii) 損失・勾配推定量そのものの分散を区別し，それぞれの対策を導出する．
+
+\key{結論の見取り図}
+\begin{align*}
+I_M &= D+C,\\
+\widehat I &= \frac{Q}{k}D_S+\frac{Q(Q-1)}{k(k-1)}C_S,\\
+\E_S[\widehat I]&=I_M,\\
+\E[\widehat I]&=I,\\
+\E[\norm{\widehat I-T}^2]&=\norm{I-T}^2+V_I,\\
+\E[\ip{\widehat I_1-T}{\widehat I_2-T}]&=\norm{I-T}^2,\\
+\widehat L_B&=\frac{\norm{\sum_{i=1}^{B}r_i}^2-\sum_{i=1}^{B}\norm{r_i}^2}{B(B-1)},\\
+\E[\nabla_{\tht}\widehat L_B]&=\nabla_{\tht}L,\\
+V_g&=\E\left[\norm{\nabla_{\tht}\widehat L_B-\nabla_{\tht}L}^2\right].
+\end{align*}
+最初の強度式は固定波面集合に対しても成立する項別補正（位相面のみ間引き）である．後半の式では，マスク・光源波面を独立に生成し，無限波面平均像を目的としている．各式の条件を本文で確認する．
+\clearpage
+\setcounter{tocdepth}{1}
+\tableofcontents
+\clearpage
+\section{光学モデルと記号の定義}
+\subsection{二層ホログラムの伝播}
+振幅ホログラムを $A\in\R^{N^2}$，位相ホログラムを $\phi\in\R^{N^2}$ とし，学習パラメータを $\tht=(A,\phi)$ とする．第 $m$ 波面の入射光を $u_m$ とする．独立一様ランダム位相モデルでは，各画素 $a$ について
+\begin{align}
+(u_m)_a &= e^{\mathrm i\psi_{m,a}}, &\psi_{m,a}&\sim\operatorname{Unif}[0,2\pi),\\
+\E[u_m u_m^\dagger]&=\mathbf I_{N^2}.
+\end{align}
+位相面までの線形伝播作用素を $H_h$，スクリーンまでを $H_1$ とする．通常ASMは離散フーリエ変換 $F$ と伝達関数 $H_z^{\mathrm{ASM}}$ を用い，パディングや切り出しを省略すれば
+\begin{align}
+\D_z[u]&=F^{-1}\bigl[H_z^{\mathrm{ASM}}\odot F[u]\bigr],\\
+H_z^{\mathrm{ASM}}(f_x,f_y)&=\exp\left(2\pi\mathrm i z\sqrt{\lambda^{-2}-f_x^2-f_y^2}\right).
+\end{align}
+実装の伝播・パディング・周波数制限は同じ線形作用素として比較する．スクリーンの複素波面と強度は
+\begin{align}
+w_m &= H_h\diag(A)u_m,\\
+v_m &= H_1\diag(e^{\mathrm i\phi})w_m,\\
+X_m &= |v_m|^2,\\
+I_M(\tht)&=\frac1M\sum_{m=1}^M X_m,\\
+I(\tht)&=\E_u[X_m].\label{eq:idealI}
+\end{align}
+絶対値の二乗は画素ごとの演算である． $I_M$ は有限波面集合での強度，$I$ は光源分布に関する真の平均強度であり，区別して扱う．
+
+\subsection{画像・損失・確率変数}
+スクリーンの総画素数を $P$ とする．強度像 $I,I_M,T$ は $\R^P$ のベクトルとみなす．内積とノルムは
+\begin{equation}
+\ip{x}{y}=\sum_{r=1}^P x_r y_r,\qquad \norm{x}^2=\ip{x}{x}.
+\end{equation}
+本来最小化したい損失は
+\begin{equation}
+\boxed{L(\tht)=\norm{I(\tht)-T}^2.}\label{eq:trueL}
+\end{equation}
+本文では式を簡単にするため $1/P$ を省略する．実験でのMSEは $L/P$ に対応し，勾配は $1/P$，勾配分散は $1/P^2$ を掛けた値となる．期待値の性質や相対比較は変わらない．
+
+\begin{center}
+\begin{tabularx}{\linewidth}{>{$}l<{$} X}
+\toprule
+\multicolumn{1}{l}{記号}&意味\\\midrule
+Q & ホログラムの総タイル数（今回 $Q=16$）\\
+k & 選択するタイル数（残す枚数）\\
+S & 一様に選んだ $k$ 枚のタイル集合\\
+M & 1回の更新で使用する合計波面数\\
+B & 独立な強度推定量の個数（独立なマスク数）\\
+m_0=M/B & 1推定量に用いる波面数（等分割を仮定）\\
+\widehat I_S & 補正後のランダムな強度推定量\\
+I_M, I & 有限波面平均像，無限波面平均像\\
+D,C & 自己項，干渉項（画像ベクトル）\\
+L,\widehat L & 真の損失，確率的な損失推定量\\
+g,\widehat g & 真の勾配，確率的な勾配推定量\\
+\bottomrule
+\end{tabularx}
+\end{center}
+$\E_S$ はマスクに関する期待値，$\E_u$ は光源波面に関する期待値，$\E$ は必要な全乱数についての期待値とする．各更新内では $\tht$ を固定して期待値を考える．
+
+\section{タイル間引きと強度補正}
+\subsection{全タイルの強度を自己項と干渉項に分解する}
+まず位相面のみを間引き，振幅面は全画素を用いる．タイル $\ell$ を抽出する対角マスクを $P_\ell$ とし，$\sum_{\ell=1}^Q P_\ell=\mathbf I$ とする．第 $m$ 波面について，タイル $\ell$ からスクリーンへの複素波面を
+\begin{equation}
+b_{\ell,m}=H_1P_\ell\diag(e^{\mathrm i\phi})H_h\diag(A)u_m
+\end{equation}
+とおく．線形性から $v_m=\sum_\ell b_{\ell,m}$ である．画素ごとに
+\begin{align}
+X_m&=\left|\sum_{\ell=1}^Q b_{\ell,m}\right|^2\\
+&=\left(\sum_{\ell=1}^Q b_{\ell,m}\right)\odot\left(\sum_{j=1}^Q b_{j,m}^{*}\right)\\
+&=\sum_{\ell=1}^Q |b_{\ell,m}|^2+2\sum_{\ell<j}\Re(b_{\ell,m}\odot b_{j,m}^{*}).
+\end{align}
+有限な固定 $M$ 波面について平均し，
+\begin{align}
+d_\ell&=\frac1M\sum_{m=1}^M|b_{\ell,m}|^2,\\
+c_{\ell j}&=\frac2M\sum_{m=1}^M\Re(b_{\ell,m}\odot b_{j,m}^{*}),\\
+D&=\sum_{\ell=1}^Q d_\ell,\qquad C=\sum_{\ell<j}c_{\ell j},\\
+\boxed{I_M=D+C.}\label{eq:DC}
+\end{align}
+ここでは $D,C$ を固定波面での平均とした．無限波面の場合は両者に $\E_u$ を取れば同じ分解が成り立つ． $D$ は非負，$C$ は正にも負にもなり得る．
+
+\subsection{一様非復元抽出の選択確率}
+$Q$ 枚のうち $k$ 枚を等確率で選ぶ．選択指示変数を $Z_\ell=\mathbf 1_{\{\ell\in S\}}$ とする．個別のタイルと，異なる2タイルが同時に含まれる確率は
+\begin{align}
+p&=\Pr(\ell\in S)=\frac{\binom{Q-1}{k-1}}{\binom Qk}=\frac{k}{Q},\\
+q&=\Pr(\ell,j\in S)=\frac{\binom{Q-2}{k-2}}{\binom Qk}=\frac{k(k-1)}{Q(Q-1)}.
+\end{align}
+同一マスクの中で $Z_\ell,Z_j$ は独立ではないので，一般に $q\ne p^2$ である．間引き後の自己項と干渉項は
+\begin{align}
+D_S&=\sum_\ell Z_\ell d_\ell,\\
+C_S&=\sum_{\ell<j}Z_\ell Z_j c_{\ell j},\\
+I_S&=D_S+C_S.
+\end{align}
+期待値の線形性から
+\begin{align}
+\E_S[D_S]&=\sum_\ell p d_\ell=pD,\\
+\E_S[C_S]&=\sum_{\ell<j}q c_{\ell j}=qC.
+\end{align}
+\subsection{従来の一律補正が不偏にならない理由}
+従来は $\widehat I_S^{(1)}=I_S/p$ としていた．よって
+\begin{align}
+\E_S[\widehat I_S^{(1)}]&=\frac1p(pD+qC)\\
+&=D+\frac{k-1}{Q-1}C.\label{eq:oldmean}\\
+\E_S[\widehat I_S^{(1)}]-I_M&=-\frac{Q-k}{Q-1}C.\label{eq:oldbias}
+\end{align}
+干渉項が完全に消えていない限り，一律補正は一般に不偏でない．ただし干渉項の符号は画素ごとに異なるため，必ず暗くなるとは限らない．固定ホログラムでのマスク平均像のNMSEは
+\begin{align}
+\frac{\norm{\E_S[\widehat I_S^{(1)}]-I_M}^2}{\norm{I_M}^2}
+&=\left(\frac{Q-k}{Q-1}\right)^2\frac{\norm{C}^2}{\norm{I_M}^2}.\label{eq:nmse}
+\end{align}
+これは各マスクのNMSEを平均した量ではない．
+
+\subsection{自己項・干渉項の個別補正}
+$k\ge2$ であれば，選択確率の逆数を各項に掛けることで
+\begin{equation}
+\boxed{\widehat I_S=\alpha D_S+\beta C_S,\qquad
+\alpha=\frac Qk,\quad\beta=\frac{Q(Q-1)}{k(k-1)}.}\label{eq:HT}
+\end{equation}
+実際に
+\begin{align}
+\E_S[\widehat I_S]&=\frac{\E_S[D_S]}p+\frac{\E_S[C_S]}q\\
+&=D+C=I_M.
+\end{align}
+固定した有限波面集合であっても成り立つ．さらに光源波面について期待値を取れば $\E_{S,u}[\widehat I_S]=I$ となる．これは包含確率の逆数による Horvitz--Thompson 型の推定である．
+\begin{center}
+\begin{tabular}{rrrrr}\toprule
+$k$ & $p$ & $q$ & $\alpha$ & $\beta$\\\midrule
+16 & 1 & 1 & 1 & 1\\
+8 & 1/2 & 7/30 & 2 & 30/7\\
+4 & 1/4 & 1/20 & 4 & 20\\
+2 & 1/8 & 1/120 & 8 & 120\\
+1 & 1/16 & 0 & 16 & --\\\bottomrule
+\end{tabular}
+\end{center}
+$k=1$ では $q=0$ であり，単一マスクからは異なるタイル間の干渉項を復元できない．別マスクから複素波面を取得するなどの別の推定方式が必要になる．
+
+\subsection{非一様抽出と空間的な局所性}
+近距離伝播では近接タイル間の干渉が重要な場合がある．一様抽出であれば，干渉の大きさによらず全ペアの包含確率は $q$ であり，補正式は変化しない．一方，非一様抽出で $p_\ell=\Pr(\ell\in S)$，$q_{\ell j}=\Pr(\ell,j\in S)$ が異なるなら
+\begin{equation}
+\widehat I_S=\sum_{\ell\in S}\frac{d_\ell}{p_\ell}+\sum_{\ell<j\,;\,\ell,j\in S}\frac{c_{\ell j}}{q_{\ell j}}.
+\end{equation}
+非零の寄与があるすべての項に正の包含確率を与える必要がある．近接ペアを優先する設計は分散を減らす可能性があるが，不偏性とは別に検証する．
+
+\subsection{計算量を増やさずに干渉項を求めるには}
+各タイルの波面が既に求まっているなら，ペアごとの複素積を列挙する必要はない．各波面について
+\begin{align}
+U_S&=\sum_{\ell\in S}b_{\ell,m}, & D_{S,m}&=\sum_{\ell\in S}|b_{\ell,m}|^2,\\
+C_{S,m}&=|U_S|^2-D_{S,m},\\
+\widehat X_{S,m}&=\beta |U_S|^2+(\alpha-\beta)D_{S,m}.\label{eq:efficientI}
+\end{align}
+これを波面平均すれば式\eqref{eq:HT}になる．この強度は符号付き推定量であり，負値の切り捨ては不偏性を壊す．また元の方式がマスクした全画面を1回のASMで伝播する場合には，自己項を求めるためにタイル別伝播が追加で必要になる．従って，補正の計算量削減効果はタイル伝播の実装にも依存する．
+
+\section{振幅面・位相面の違いと有限波面}
+\subsection{振幅面の干渉項が平均で消える理由}
+振幅面をタイル分割して位相面は全体を使うとする． $P_i$ は振幅面の互いに重ならないマスクであり，
+\begin{align}
+G&=H_1\diag(e^{\mathrm i\phi})H_h\diag(A),\\
+b_{i,m}&=GP_i u_m.
+\end{align}
+異なる振幅タイル $i\ne j$ に対して，複素相関行列は
+\begin{align}
+\E_u[b_{i,m}b_{j,m}^{\dagger}]&=GP_i\E_u[u_m u_m^\dagger]P_jG^\dagger\\
+&=GP_iP_jG^\dagger=0.
+\end{align}
+対角成分もゼロなので，光源期待値では振幅タイル間の干渉項は消える．したがって理想的な空間インコヒーレント光に対し，振幅面のみの一律補正は無限波面平均の意味で不偏となる．ただし固定有限波面での干渉項は一般に残る．
+
+\subsection{位相面では干渉項が残り得る}
+位相面直前の相互強度行列は
+\begin{align}
+J_h&=\E_u[w_m w_m^\dagger]\\
+&=H_h\diag(A)\E_u[u_m u_m^\dagger]\diag(A)^\dagger H_h^\dagger\\
+&=H_h\diag(A^2)H_h^\dagger.
+\end{align}
+一般に $J_h$ は対角行列ではないため，異なる位相タイルに到達した光は相関を持ち得る．一方，$A$ が一様で $H_h$ がユニタリなら $J_h$ は単位行列の定数倍となり，位相面でも干渉項が消える特殊な場合がある．非一様な振幅や有限開口・切り出しによってこの条件は崩れ得る．
+
+\subsection{30波面で残る相関}
+異なる光源画素 $a,b$ について，独立一様位相の差を使った標本相関を
+\begin{equation}
+Z_M=\frac1M\sum_{m=1}^M e^{\mathrm i(\psi_{m,a}-\psi_{m,b})}
+\end{equation}
+とすると，$\E[Z_M]=0$ である．さらに
+\begin{align}
+\E[|Z_M|^2]&=\frac1{M^2}\sum_{m,n=1}^M \E[e^{\mathrm i(\psi_{m,a}-\psi_{m,b}-\psi_{n,a}+\psi_{n,b})}]\\
+&=\frac{M}{M^2}=\frac1M.
+\end{align}
+異なる波面の積は期待値ゼロ，同じ波面の積は1となる．よって相関の二乗平均平方根は $1/\sqrt M$ である．30波面なら約0.183であるが，これは個別画素間の標本相関の尺度であり，画像全体の相対強度誤差が18.3\%という意味ではない．また，強度期待値のために別途30倍などの補正を行う必要はない．
+
+\subsection{両ホログラム面を間引く場合}
+振幅タイル $i$，位相タイル $j$ を経由する波面を
+\begin{equation}
+b_{ij,m}=H_1P_j^\phi\diag(e^{\mathrm i\phi})H_hP_i^A\diag(A)u_m
+\end{equation}
+とおく．全強度は
+\begin{equation}
+I_M=\frac1M\sum_m\sum_{i,i',j,j'}b_{ij,m}\odot b_{i'j',m}^*.
+\end{equation}
+この和を $i=i'$ かどうか，$j=j'$ かどうかで4つに分ける．選択された添字だけを含む各実数和を $D_{00},C_{10},C_{01},C_{11}$ とする（添字0は同じタイル，1は異なるタイル）．各面の一階・二階包含確率を $p_A,q_A,p_\phi,q_\phi$ とすると，両マスクが独立なら
+\begin{equation}
+\boxed{\widehat I=\frac{D_{00}}{p_Ap_\phi}+\frac{C_{10}}{q_Ap_\phi}+\frac{C_{01}}{p_Aq_\phi}+\frac{C_{11}}{q_Aq_\phi}.}
+\end{equation}
+これは固定有限波面平均に対して不偏である．ただし $k_A,k_\phi\ge2$ が必要である．
+
+理想的な空間インコヒーレント光で無限波面平均を目的とする場合には，異なる振幅タイルに由来する項は期待値ゼロになる．振幅面は一律補正し，位相面を項別補正する簡単な方式でも不偏性が成立する．振幅面に補正をまだ適用していない波面から位相面の項を算出した場合，
+\begin{equation}
+\boxed{\widehat I=\frac{Q_A}{k_A}\left(\frac{Q_\phi}{k_\phi}D_S+\frac{Q_\phi(Q_\phi-1)}{k_\phi(k_\phi-1)}C_S\right).}
+\end{equation}
+振幅を先に $\sqrt{Q_A/k_A}$ 倍した場合は強度を二重補正しない．固定有限波面への不偏性と，光源も平均した不偏性を区別すること．
+\section{通常のMSEに含まれる分散ペナルティ}
+\subsection{強度の不偏性と損失の不偏性は異なる}
+一般の強度推定量 $\widehat I$ の平均を $\mu_I=\E[\widehat I]$，バイアスを $b_I=\mu_I-I$ とする．画像全体の分散を
+\begin{equation}
+V_I=\E[\norm{\widehat I-\mu_I}^2]
+\end{equation}
+と定義する．通常の損失 $\widehat L_{\mathrm MSE}=\norm{\widehat I-T}^2$ の期待値を展開すると
+\begin{align}
+\E[\widehat L_{\mathrm MSE}]
+&=\E[\norm{(\widehat I-\mu_I)+(\mu_I-T)}^2]\\
+&=\E[\norm{\widehat I-\mu_I}^2]+2\ip{\E[\widehat I-\mu_I]}{\mu_I-T}+\norm{\mu_I-T}^2\\
+&=V_I+\norm{\mu_I-T}^2\\
+&=V_I+\norm{I-T+b_I}^2.\label{eq:biasvariance}
+\end{align}
+最後の式は強度補正が不偏でない場合にも成り立つ．項別補正を適用して $b_I=0$ となっても，
+\begin{equation}
+\boxed{\E[\widehat L_{\mathrm MSE}]=L+V_I.}\label{eq:penalty}
+\end{equation}
+真の目的関数に $V_I(\tht)$ が加わる．この項は学習回数を増やしても自動的には消えない．通常MSEは全タイル再生像の誤差に加え，ランダムに間引いた際の再生像のばらつきも小さくしようとする．
+
+\subsection{分散ペナルティによる暗化}
+固定したホログラムの振幅値全体を $\sqrt a$ 倍することを考える（振幅の制約内で $a\ge0$ とする）．線形光伝播により強度は $a$ 倍となるので
+\begin{align}
+F(a)&=\E[\norm{a\widehat I-T}^2]\\
+&=a^2\E[\norm{\widehat I}^2]-2a\ip{\mu_I}{T}+\norm{T}^2\\
+&=a^2(\norm{\mu_I}^2+V_I)-2a\ip{\mu_I}{T}+\norm{T}^2.
+\end{align}
+微分して $F'(a)=0$ とすると，分母が正で内点解が可能な場合
+\begin{equation}
+a_* = \frac{\ip{\mu_I}{T}}{\norm{\mu_I}^2+V_I}.
+\end{equation}
+特に平均像がターゲットに一致している場合，
+\begin{equation}
+\boxed{a_*=\frac{\norm{T}^2}{\norm{T}^2+V_I}<1\qquad(V_I>0).}
+\end{equation}
+すなわち，再生像が平均では正しいとしても，通常MSEを最小化するためには暗くした方が有利になることがある．例えば1画素で $T=1$，推定強度が等確率で0と2を取るなら
+\begin{align}
+F(a)&=\frac12(0-1)^2+\frac12(2a-1)^2\\
+&=(a-1)^2+a^2,\\
+F'(a)&=4a-2,\qquad a_*=\frac12.
+\end{align}
+本来の損失 $(a-1)^2$ の最適解は $a=1$ である．これは暗化が実装ミスでなく目的関数の変化によって起こり得ることを示す例であり，実際の非凸CGH最適化の暗化を必ず説明する定理ではない．
+
+\subsection{有限波面だけでもMSEにはバイアスが生じる}
+間引きなしで独立な $M$ 波面を用いる場合，$\E[I_M]=I$ であり，$\Sigma_X=\Cov(X_m)$ とすると
+\begin{align}
+\Cov(I_M)&=\frac1{M^2}\sum_{m,n}\Cov(X_m,X_n)=\frac{\Sigma_X}{M},\\
+\E[\norm{I_M-I}^2]&=\frac{\tr(\Sigma_X)}M,\\
+\E[\norm{I_M-T}^2]&=L+\frac{\tr(\Sigma_X)}M.
+\end{align}
+独立同分布の強度画像から不偏標本分散を求めれば
+\begin{align}
+s_X^2&=\frac1{M-1}\sum_{m=1}^M\norm{X_m-I_M}^2,\\
+\widehat L&=\norm{I_M-T}^2-\frac{s_X^2}{M},\\
+\E[\widehat L]&=L.
+\end{align}
+ただし，同じタイルマスクを全波面で共有している場合，この補正で除去されるのは条件付きの波面分散であり，マスクに由来する分散は残る（第\ref{sec:maskvar}節）．
+
+\section{独立残差積による不偏損失（実験③）}
+\subsection{独立な2つの強度推定量}
+同じ学習パラメータ $\tht$ において，マスク $S_1,S_2$ と波面集合を互いに独立に生成する．補正は式\eqref{eq:HT}と同じであり，例えば合計30波面なら各組15波面を用いる．
+\begin{align}
+\widehat I_1&=\alpha D_{S_1}+\beta C_{S_1},\\
+\widehat I_2&=\alpha D_{S_2}+\beta C_{S_2},\\
+\E[\widehat I_1]&=\E[\widehat I_2]=I.
+\end{align}
+固定した同一波面集合を共有してマスクのみ独立にした場合は，その波面集合に条件付けた有限波面損失に対する不偏推定となる．無限波面損失を目標とするなら，波面についても独立化する．
+\subsection{残差積の期待値の展開}
+損失を二つの残差の内積と定義する．
+\begin{equation}
+\boxed{\widehat L_2=\ip{\widehat I_1-T}{\widehat I_2-T}.}\label{eq:double}
+\end{equation}
+ターゲットは決定論的なベクトルである．期待値を展開すると
+\begin{align}
+\E[\widehat L_2]
+&=\E[\ip{\widehat I_1-T}{\widehat I_2-T}]\\
+&=\E[\ip{\widehat I_1}{\widehat I_2}-\ip{\widehat I_1+\widehat I_2}{T}+\norm{T}^2]\\
+&=\E[\ip{\widehat I_1}{\widehat I_2}]-\ip{\E[\widehat I_1]+\E[\widehat I_2]}{T}+\norm{T}^2.
+\end{align}
+独立性により，各画素の積の期待値は期待値の積となる．
+\begin{align}
+\E[\ip{\widehat I_1}{\widehat I_2}]&=\sum_{r=1}^P\E[(\widehat I_1)_r(\widehat I_2)_r]\\
+&=\sum_{r=1}^P\E[(\widehat I_1)_r]\E[(\widehat I_2)_r]\\
+&=\ip{I}{I}=\norm{I}^2.
+\end{align}
+したがって
+\begin{align}
+\E[\widehat L_2]&=\norm{I}^2-2\ip{I}{T}+\norm{T}^2\\
+&=\norm{I-T}^2,\\
+\boxed{\E[\widehat L_2]=L.}\label{eq:unbiasedL}
+\end{align}
+これは単に強度の平均を正しくするだけでなく，期待損失そのものを元の目的関数に戻す方法である．ただし $\widehat L_2$ は確率変数であり，個々の値は $L$ と一致せず，負にもなり得る．非負化や試行ごとの正規化は一般に不偏性を壊す．
+
+\subsection{分散を引くこととの等価性}
+$\bar I=(\widehat I_1+\widehat I_2)/2$ とする．恒等式
+\begin{equation}
+\ip{x}{y}=\norm{\frac{x+y}{2}}^2-\frac14\norm{x-y}^2
+\end{equation}
+を用いると
+\begin{equation}
+\boxed{\widehat L_2=\norm{\bar I-T}^2-\frac14\norm{\widehat I_1-\widehat I_2}^2.}
+\end{equation}
+同分布で各推定量の分散を $V_I$ とすると，独立性により
+\begin{align}
+\E[\norm{\bar I-T}^2]&=L+\frac12V_I,\\
+\E[\tfrac14\norm{\widehat I_1-\widehat I_2}^2]&=\frac12V_I.
+\end{align}
+従って差を取ることで余分な分散項が期待値で消える．損失推定量自体の分散がゼロになるわけではない．
+
+\section{勾配の不偏性と実装}
+\subsection{強度補正の微分}
+$\tht$ を実数の学習パラメータベクトルとする．補正係数は $\tht$ に依存しないため，式\eqref{eq:HT}のヤコビ行列は
+\begin{align}
+J_{\widehat I}&=\alpha J_{D_S}+\beta J_{C_S}\\
+&=\beta J_{I_S}+(\alpha-\beta)J_{D_S},\qquad J_f=\frac{\partial f}{\partial\tht}.
+\end{align}
+自己項と干渉項の両方を微分する必要がある．補正後の強度から損失を構成して自動微分を行えばよいが，一方を detach するなどの実装は一般に正しい勾配を失う．
+\subsection{独立残差積の微分}
+$J_i=\partial\widehat I_i/\partial\tht$ とすると積の微分から
+\begin{equation}
+\boxed{\widehat g_2=\nabla_{\tht}\widehat L_2=J_1^{\mathsf T}(\widehat I_2-T)+J_2^{\mathsf T}(\widehat I_1-T).}\label{eq:grad2}
+\end{equation}
+同一パラメータで両枝を計算し，勾配を加えてから一度だけAdam更新する．
+\subsection{期待勾配が元の勾配と一致する条件}
+サンプリング分布がパラメータに依存せず，微分と期待値の交換が可能（例えば局所的な可積分な支配関数がある）とする．式\eqref{eq:unbiasedL}から
+\begin{align}
+\E[\widehat g_2]&=\E[\nabla_{\tht}\widehat L_2]\\
+&=\nabla_{\tht}\E[\widehat L_2]\\
+&=\nabla_{\tht}L=g.
+\end{align}
+対照的に通常MSEは，不偏強度を用いても
+\begin{equation}
+\E[\nabla_{\tht}\widehat L_{\mathrm MSE}]=g+\nabla_{\tht}V_I.
+\end{equation}
+期待目的関数が等しいことから，実験③の期待目的関数と真の損失の最適解集合は等しい．しかし，個々の推定勾配はばらつき，非凸最適化・有限更新回数・Adamの非線形な更新則によって最終解は異なり得る．Adamの更新量の期待値まで一致するという主張ではない．
+
+\section{U統計量：独立残差積を全組み合わせへ一般化}
+\subsection{定義と不偏性}
+独立同分布な $B\ge2$ 個の強度推定量を用意する．各組は $m_0=M/B$ 波面の平均であり，組内は同じマスクを共有する．組間のマスクと波面は独立とする．マスクが偶然重複することは許容する．
+\begin{equation}
+r_i=\widehat I_i-T,\qquad \mu=I-T,\qquad \E[r_i]=\mu.
+\end{equation}
+2次のU統計量として
+\begin{equation}
+\boxed{\widehat L_B=\frac1{\binom B2}\sum_{1\le i<j\le B}\ip{r_i}{r_j}.}\label{eq:U}
+\end{equation}
+各ペアの期待値は $\ip{\E[r_i]}{\E[r_j]}=\norm{\mu}^2$ なので
+\begin{align}
+\E[\widehat L_B]&=\frac1{\binom B2}\sum_{i<j}\norm{\mu}^2=\norm{\mu}^2=L.
+\end{align}
+$B=2$ は実験③に一致する． $B=M$ なら1波面ごとに独立なマスクを選択し，1波面の補正像を1推定量とする．
+\begin{center}
+\begin{tabular}{rrrr}\toprule
+合計波面数 $M$ & 組数 $B$ & 1組の波面数 $m_0$ & ペア数 $\binom B2$\\\midrule
+30&2&15&1\\
+30&3&10&3\\
+30&5&6&10\\
+30&10&3&45\\
+30&30&1&435\\
+100&2&50&1\\
+100&100&1&4950\\\bottomrule
+\end{tabular}
+\end{center}
+1更新の中で全推定量を同一パラメータで計算して損失を作り，1回だけAdam更新を行う．
+
+\subsection{ペアを列挙しない計算方法}
+残差の総和を $R_B=\sum_i r_i$ と置くと
+\begin{align}
+\norm{R_B}^2&=\ip{\sum_i r_i}{\sum_j r_j}\\
+&=\sum_i\norm{r_i}^2+2\sum_{i<j}\ip{r_i}{r_j}.
+\end{align}
+よって
+\begin{equation}
+\boxed{\widehat L_B=\frac{\norm{R_B}^2-\sum_i\norm{r_i}^2}{B(B-1)}.}\label{eq:Uefficient}
+\end{equation}
+435組や4950組の画像内積を直接計算する必要はなく，残差の和・二乗和の累積で $O(BP)$ の演算量となる．光伝播回数は増えない．ただし，波面ごとのマスクに変えることでバッチ効率・メモリ使用量は変わり得る．相殺誤差を抑えるため二乗和の累積にfloat64を用いることも有効である．
+\subsection{標本分散との等価性}
+$\bar I=B^{-1}\sum_i\widehat I_i$，$\bar r=\bar I-T$ とすると
+\begin{align}
+\sum_i\norm{r_i-\bar r}^2&=\sum_i\norm{r_i}^2-B\norm{\bar r}^2,\\
+\norm{R_B}^2&=B^2\norm{\bar r}^2.
+\end{align}
+式\eqref{eq:Uefficient}へ代入すれば
+\begin{align}
+\widehat L_B&=\frac{B(B-1)\norm{\bar r}^2-\sum_i\norm{r_i-\bar r}^2}{B(B-1)}\\
+&=\norm{\bar I-T}^2-\frac1{B(B-1)}\sum_i\norm{\widehat I_i-\bar I}^2.
+\end{align}
+不偏標本分散を $s_I^2=(B-1)^{-1}\sum_i\norm{\widehat I_i-\bar I}^2$ と定義すると
+\begin{equation}
+\boxed{\widehat L_B=\norm{\bar I-T}^2-\frac{s_I^2}{B}.}
+\end{equation}
+$\E[s_I^2]=V_I$，$\E[\norm{\bar I-T}^2]=L+V_I/B$ なので，ここからも不偏性が示される．
+
+\subsection{U統計量の勾配と再計算によるメモリ削減}
+式\eqref{eq:U}を微分すると
+\begin{align}
+\nabla_{\tht}\widehat L_B
+&=\frac{2}{B(B-1)}\sum_{i<j}(J_i^{\mathsf T}r_j+J_j^{\mathsf T}r_i)\\
+&=\frac{2}{B(B-1)}\sum_i J_i^{\mathsf T}\sum_{j\ne i}r_j,\\
+\boxed{\nabla_{\tht}\widehat L_B=\frac{2}{B(B-1)}\sum_i J_i^{\mathsf T}(R_B-r_i).}\label{eq:gradU}
+\end{align}
+各波面の勾配に掛ける残差は，自分自身を除いた残差の総和である．
+
+再計算（recompute）を用いる場合は，最初に計算グラフなしで各残差と総和を取得する．次に同一マスク・同一波面・同一パラメータで各枝を再計算し，外部勾配 $2(R_B-r_i)/[B(B-1)]$ を固定したベクトルとして逆伝播する．最後に全枝の勾配を加算して更新する．この式に基づく外部勾配は detach してよい（微分済みの係数だからである）．通常の損失式を自動微分する場合に残差や自己項を勝手に detach するのとは異なる．MSEならさらに $1/P$ を掛ける．再計算はピークメモリを削減できる一方，順伝播回数を増やす．
+
+\section{マスク数と波面数による分散の分解}\label{sec:maskvar}
+\subsection{全分散の公式}
+1波面・1マスクで得られる補正強度を $X(S,u)$ とする．条件付き平均を
+\begin{equation}
+\mu_S=\E_u[X(S,u)\mid S],\qquad \E_S[\mu_S]=I
+\end{equation}
+と置く．マスク分散と波面分散を画像の二乗距離で定義する．
+\begin{align}
+V_{\mathrm{mask}}&=\E_S[\norm{\mu_S-I}^2],\\
+V_{\mathrm{wave}}&=\E_S\E_u[\norm{X(S,u)-\mu_S}^2\mid S].
+\end{align}
+1つのマスクを $m_0$ 波面で共有した強度推定量を
+\begin{equation}
+\widehat I_S=\frac1{m_0}\sum_{a=1}^{m_0}X(S,u_a)
+\end{equation}
+とする．条件付きで波面は独立と仮定する．このとき
+\begin{align}
+\E[\norm{\widehat I_S-I}^2]
+&=\E[\norm{(\widehat I_S-\mu_S)+(\mu_S-I)}^2]\\
+&=\E[\norm{\widehat I_S-\mu_S}^2]+\E[\norm{\mu_S-I}^2],
+\end{align}
+交差項は $\E_u[\widehat I_S-\mu_S\mid S]=0$ により消える．また条件付き分散は $m_0$ で割られるため
+\begin{equation}
+\boxed{V_I(m_0)=V_{\mathrm{mask}}+\frac{V_{\mathrm{wave}}}{m_0}.}\label{eq:sharedvar}
+\end{equation}
+同じマスクのまま波面数を増やしても，マスク分散は消えない．15波面から50波面へ増やせば波面分散成分は $15/50=0.3$ 倍になる．全分散の減少率は両成分の比による．
+\subsection{合計波面数を固定してマスク数を増やす}
+$B$ 個の独立な組を平均した $\bar I=B^{-1}\sum_i\widehat I_i$ について，$M=Bm_0$ なので
+\begin{align}
+\E[\norm{\bar I-I}^2]&=\frac1B\left(V_{\mathrm{mask}}+\frac{V_{\mathrm{wave}}}{m_0}\right)\\
+&=\boxed{\frac{V_{\mathrm{mask}}}{B}+\frac{V_{\mathrm{wave}}}{M}.}\label{eq:budgetvar}
+\end{align}
+合計30波面なら2組から30組に変更することで，平均像のマスク分散成分を15分の1にできる．波面分散成分は同じである．ここでの式は平均強度の分散であって，損失や勾配の分散が同じ比率で減るという意味ではない．
+\subsection{共有マスクで残差積を作るとどうなるか}
+2波面が条件付き独立でも，同一マスクを共有するなら
+\begin{align}
+\E[\ip{X(S,u_1)-T}{X(S,u_2)-T}]
+&=\E_S[\norm{\mu_S-T}^2]\\
+&=L+V_{\mathrm{mask}}.
+\end{align}
+そのため，すべての波面ペアを利用するには波面だけでなくマスクも独立にする必要がある（あるいは独立な組同士のペアに限定する）．
+\section{U統計量の分散が小さくなる理由}
+\subsection{残差の確率的な分解}
+ここでは同じ $B$ 個の独立同分布な強度推定量を使う方式同士を比較する．各残差を
+\begin{equation}
+r_i=\mu+\varepsilon_i,\qquad \mu=I-T,\quad \E[\varepsilon_i]=0,\quad \Sigma=\E[\varepsilon_i\varepsilon_i^{\mathsf T}]
+\end{equation}
+と表す．残差の内積は
+\begin{equation}
+\ip{r_i}{r_j}=\norm{\mu}^2+\ip{\mu}{\varepsilon_i}+\ip{\mu}{\varepsilon_j}+\ip{\varepsilon_i}{\varepsilon_j}.
+\end{equation}
+各添字 $i$ は $B-1$ 個のペアに登場する．これを式\eqref{eq:U}へ代入すると
+\begin{equation}
+\widehat L_B=L+\frac2B\sum_i\ip{\mu}{\varepsilon_i}+\frac1{\binom B2}\sum_{i<j}\ip{\varepsilon_i}{\varepsilon_j}.
+\label{eq:hoeffding}
+\end{equation}
+これは2次U統計量のHoeffding分解の具体例である．第2項は一次成分，第3項は退化した二次成分と呼ばれる．
+\subsection{一次成分の分散}
+独立性から異なる添字間の共分散はゼロである．また
+\begin{align}
+\Var(\ip{\mu}{\varepsilon_i})&=\E[\mu^{\mathsf T}\varepsilon_i\varepsilon_i^{\mathsf T}\mu]=\mu^{\mathsf T}\Sigma\mu,\\
+\Var\left(\frac2B\sum_i\ip{\mu}{\varepsilon_i}\right)&=\frac4B\mu^{\mathsf T}\Sigma\mu.
+\end{align}
+\subsection{二次成分の分散}
+$Z_{ij}=\ip{\varepsilon_i}{\varepsilon_j}$ とおく．独立性と平均ゼロの条件から $\E[Z_{ij}]=0$ である．二乗の期待値は
+\begin{align}
+\E[Z_{ij}^2]&=\E[\varepsilon_i^{\mathsf T}\varepsilon_j\varepsilon_j^{\mathsf T}\varepsilon_i]\\
+&=\E[\varepsilon_i^{\mathsf T}\Sigma\varepsilon_i]\\
+&=\tr(\Sigma\E[\varepsilon_i\varepsilon_i^{\mathsf T}])\\
+&=\tr(\Sigma^2).
+\end{align}
+異なるペアは一般には独立でないが，中心化された二次成分の共分散はゼロである．例えば添字を1つ共有するときも
+\begin{align}
+\E[Z_{ij}Z_{i\ell}]&=\E\bigl[\E[Z_{ij}Z_{i\ell}\mid\varepsilon_i]\bigr]\\
+&=\E\bigl[\ip{\varepsilon_i}{\E[\varepsilon_j]}\ip{\varepsilon_i}{\E[\varepsilon_\ell]}\bigr]=0
+\end{align}
+となる．添字を共有しない場合も独立性からゼロである．一次成分と二次成分も同様に無相関となる．従って
+\begin{align}
+\Var\left(\frac1{\binom B2}\sum_{i<j}Z_{ij}\right)&=\frac{\tr(\Sigma^2)}{\binom B2},\\
+\boxed{\Var(\widehat L_B)=\frac4B\mu^{\mathsf T}\Sigma\mu+\frac{2}{B(B-1)}\tr(\Sigma^2).}\label{eq:Uvariance}
+\end{align}
+最適解近傍で $\mu$ が小さい場合，一次成分は小さくなり，二次成分が重要になることがある．435個のペアが全て独立だから分散が435分の1になる，という説明ではない．
+
+\subsection{30個の独立サンプルを2組に分ける場合との比較}
+$B=2n$ 個の独立同分布な残差を，$n$ 個ずつに分割して平均する．
+\begin{align}
+\bar r_a&=\frac1n\sum_{i=1}^n r_i,\qquad \bar r_b=\frac1n\sum_{j=n+1}^{2n}r_j,\\
+\widehat L_{\mathrm{split}}&=\ip{\bar r_a}{\bar r_b}\\
+&=\frac1{n^2}\sum_{i=1}^n\sum_{j=n+1}^{2n}\ip{r_i}{r_j}.
+\end{align}
+組間は独立で，平均残差の共分散は $\Sigma/n$ である．同様に展開すると
+\begin{equation}
+\Var(\widehat L_{\mathrm{split}})=\frac4B\mu^{\mathsf T}\Sigma\mu+\frac{1}{n^2}\tr(\Sigma^2).
+\end{equation}
+$B=30,n=15$ なら
+\begin{align}
+\Var(\widehat L_{\mathrm{split}})&=\frac4{30}\mu^{\mathsf T}\Sigma\mu+\frac1{225}\tr(\Sigma^2),\\
+\Var(\widehat L_{\mathrm{30}})&=\frac4{30}\mu^{\mathsf T}\Sigma\mu+\frac1{435}\tr(\Sigma^2).
+\end{align}
+$\mu=0$ で二次成分が非零なら分散比は $225/435\simeq0.5172$ となる．同じ独立サンプルを用いる比較であり，2種類のマスクを各15波面で共有する旧実験③との直接比較式ではない．またこれは損失分散の比であって，勾配分散の比ではない．
+\subsection{対称化と最小分散性}
+同じ $B=2n$ 個のサンプルを固定し，全ての等サイズ分割に対して $\widehat L_{\mathrm{split}}$ を平均する．任意のペアが異なる組に入る確率は $n/(2n-1)$ なので，内積1個あたりの平均係数は
+\begin{equation}
+\frac{n}{2n-1}\frac1{n^2}=\frac{1}{n(2n-1)}=\frac1{\binom{2n}2}.
+\end{equation}
+従って分割を平均した結果が式\eqref{eq:U}そのものである．ランダムな分割を $A$ とし，全サンプルを $\mathcal X$ とすれば
+\begin{align}
+\widehat L_B&=\E_A[\widehat L_{\mathrm{split}}\mid\mathcal X],\\
+\Var(\widehat L_{\mathrm{split}})&=\Var(\widehat L_B)+\E[\Var_A(\widehat L_{\mathrm{split}}\mid\mathcal X)]\\
+&\ge\Var(\widehat L_B).
+\end{align}
+勾配についても対称化と微分を交換できるので，共分散の差が半正定値となり，traceは増加しない．これは同一の独立サンプルを使う場合の厳密な比較である．一般にU統計量は，分布を限定しない独立同分布標本に対し，全ての許容分布で不偏である推定量の中で最小分散という古典的性質を持つ（有限二次モーメント等の条件下）．ただし，CGH固有の既知の分布や光学構造を利用した制御変量・解析積分・層化抽出などまで含む全方式の中で最適，という意味ではない．
+
+\section{勾配分散の定義と解釈}
+\subsection{勾配の共分散行列とtrace}
+学習パラメータ数を $d_\theta$ とする．振幅・位相をそれぞれ $256^2$ 個学習する場合，$d_\theta=131072$ である．固定ホログラムにおける推定勾配を $\widehat g\in\R^{d_\theta}$，平均を $\mu_g=\E[\widehat g]$ と定義する．
+\begin{align}
+\Sigma_g&=\Cov(\widehat g)=\E[(\widehat g-\mu_g)(\widehat g-\mu_g)^{\mathsf T}],\\
+V_g&=\tr(\Sigma_g)\\
+&=\sum_{a=1}^{d_\theta}\Var(\widehat g_a)\\
+&=\E\left[\sum_{a=1}^{d_\theta}(\widehat g_a-\mu_{g,a})^2\right]\\
+&=\boxed{\E[\norm{\widehat g-\mu_g}^2].}\label{eq:gradientvariance}
+\end{align}
+これが今回スライドに記載した勾配分散traceの意味である．不偏な勾配なら $\mu_g=g$ であるから
+\begin{equation}
+\boxed{V_g=\E[\norm{\widehat g-g}^2].}
+\end{equation}
+勾配にバイアスがある方式との比較には，次の勾配推定MSEを用いるとよい．
+\begin{equation}
+\E[\norm{\widehat g-g}^2]=\norm{\mu_g-g}^2+V_g.
+\end{equation}
+分散の小さい方式が，必ずしも真の勾配に近いとは限らない．また振幅と位相のパラメータ化やスケールは異なるため，各面ごとのtraceも記録すると解釈しやすい．
+
+\subsection{有限試行での推定}
+ホログラムのパラメータを固定し，マスク・波面だけを変えて $R$ 回勾配を計算する．最適化更新は行わない．
+\begin{align}
+\bar g_R&=\frac1R\sum_{t=1}^R\widehat g_t,\\
+\widehat V_g&=\frac1{R-1}\sum_{t=1}^R\norm{\widehat g_t-\bar g_R}^2.\label{eq:samplegvar}
+\end{align}
+独立同分布ならこれはtraceの不偏推定量である．今回の16試行なら分母は15となる．スライドだけでは実際の実装が分母15か16かは確認できないが，全方式で同じ試行数・同じ定義なら分散比は変わらない．巨大な共分散行列そのものを計算する必要はない．基準勾配が得られるなら平均勾配との絶対誤差・相対誤差，個々の勾配のコサイン類似度も記録できる．最適解付近では $\norm g$ が小さくなるため相対誤差が不安定になり得る．
+
+\subsection{勾配分散のHoeffding分解}
+勾配の分散についても，U統計量の構造を利用できる．同じ独立サンプルから $r_i=\mu+\varepsilon_i$，$J_i=J+\Delta_i$ と書く．ただし $J=\partial I/\partial\tht=\E[J_i]$，$\E[\Delta_i]=0$ とする．同じサンプル内の $\varepsilon_i$ と $\Delta_i$ は一般に相関を持つ．異なるサンプル間のみ独立である．式\eqref{eq:grad2}のペア勾配を展開すると
+\begin{align}
+G_{ij}&=J_i^{\mathsf T}r_j+J_j^{\mathsf T}r_i\\
+&=2J^{\mathsf T}\mu+J^{\mathsf T}(\varepsilon_i+\varepsilon_j)+(\Delta_i+\Delta_j)^{\mathsf T}\mu\\
+&\quad+\Delta_i^{\mathsf T}\varepsilon_j+\Delta_j^{\mathsf T}\varepsilon_i.
+\end{align}
+ここで
+\begin{align}
+a_i&=J^{\mathsf T}\varepsilon_i+\Delta_i^{\mathsf T}\mu,\\
+b_{ij}&=\Delta_i^{\mathsf T}\varepsilon_j+\Delta_j^{\mathsf T}\varepsilon_i,\\
+g&=2J^{\mathsf T}\mu
+\end{align}
+とおく．$\E[a_i]=0$ かつ $\E[b_{ij}\mid r_i,J_i]=0$ である．各ペアを平均すると
+\begin{equation}
+\widehat g_B=g+\frac2B\sum_i a_i+\frac1{\binom B2}\sum_{i<j}b_{ij}.
+\end{equation}
+一次成分と退化二次成分は無相関であり，異なるペアの二次成分も互いに無相関となる．従って有限二次モーメントの条件下で
+\begin{equation}
+\boxed{V_{g,B}=\frac4B\E[\norm{a_i}^2]+\frac1{\binom B2}\E[\norm{b_{ij}}^2].}\label{eq:gvarU}
+\end{equation}
+同じ $B=2n$ 個を等分割した残差積の勾配分散は，右辺の二次成分の係数が $1/n^2$ となる．従って同じ独立サンプルに対してU統計量は勾配分散を増加させない．ただし $\mu=0$ でも一次成分 $J^{\mathsf T}\varepsilon_i$ は一般に残るため，損失の分散比0.517をそのまま勾配分散に適用できない．
+
+\subsection{勾配分散が最適化に与える影響}
+単純なSGDを考えると，$\tht^+=\tht-\eta\widehat g$ である．不偏勾配の場合
+\begin{align}
+\E[\tht^+-\tht\mid\tht]&=-\eta g,\\
+\E[\norm{\tht^+-(\tht-\eta g)}^2\mid\tht]&=\eta^2V_g.
+\end{align}
+この式は同じ期待更新でも，分散が大きければ更新がばらつくことを示す．Adamではモーメント・二乗モーメントの履歴に依存するため，単純にこの式は適用できない．ただし勾配ノイズが収束速度や到達精度に影響する点は同様である．
+
+\subsection{3種類の分散を区別する}
+\begin{center}
+\begin{tabularx}{\linewidth}{l X}\toprule
+量 & 定義と意味\\\midrule
+強度分散 $V_I$ & $\E[\norm{\widehat I-\E[\widehat I]}^2]$．通常MSEに加わる余分なペナルティの原因．\\
+損失分散 $V_L$ & $\E[(\widehat L-\E[\widehat L])^2]$．確率的な損失の値のばらつき．\\
+勾配分散 $V_g$ & $\E[\norm{\widehat g-\E[\widehat g]}^2]$．パラメータ更新方向・大きさのばらつき．\\\bottomrule
+\end{tabularx}
+\end{center}
+実験③は強度分散が目的関数に入ることを解消する．U統計量はさらに確率的な損失・勾配そのものの分散を削減することを目的とする．この2つは別の改善である．
+
+\section{数値実験の整理}
+\subsection{共通の実験条件}
+\begin{center}
+\begin{tabularx}{\linewidth}{l X}\toprule
+項目 & 設定\\\midrule
+ホログラム & $256\times256$，タイル $64\times64$，全16タイル\\
+間引き & 位相面のみ，振幅・位相の両方を最適化\\
+光学系 & 波長633 nm，画素ピッチ10 $\mu$m，伝播距離30 mm / 50 mm\\
+伝播 & 通常ASM / 通常ASM，各軸2倍パディング\\
+学習 & Adam，初期LR 0.05，cosine減衰，振幅0--4\\
+評価 & 全タイル・通常ASM，共通の独立300波面，強度の再正規化なし\\
+乱数 & 初期seed42，評価seed44（最適化は単一seed）\\\bottomrule
+\end{tabularx}
+\end{center}
+\subsection{固定ホログラムでの強度バイアスの検証}
+学習実験の前に，固定された全タイル最適化済みホログラムに対し，共通3000波面・全マスク列挙による診断を行った．評価量は式\eqref{eq:nmse}のNMSEであり，ターゲットに対する学習後のMSEとは異なる．
+\begin{center}
+\begin{tabular}{rrr}\toprule
+$k$ & 振幅面の一律補正 & 位相面の一律補正\\\midrule
+8 & 0.000078 & 0.000698\\
+4 & 0.000176 & 0.001571\\
+2 & 0.000239 & 0.002139\\
+1 & 0.000275 & 0.002455\\\bottomrule
+\end{tabular}
+\end{center}
+例えば位相面の $k=1$ のNMSEを基準にすると，$k=4$ では $0.002455(12/15)^2=0.0015712$ が得られ，実測と整合する．これは同じ固定ホログラム・同じ波面集合についての代数的な関係であり，学習後の再生性能を予測する式ではない．また位相面 $k=1$ で一律16倍補正した場合，スクリーンの平均光量比は0.9993だった．従って干渉項の消失自体は総光量の低下と同義ではない．固定マスクごとの誤差の平均を最小化する強度倍率は約9.229となり，平均光量比が約0.576に低下するにもかかわらず誤差が小さくなる例も観測された．これは第4節の分散ペナルティの議論と整合する．
+
+\subsection{実験①から③の比較}
+\begin{center}
+\begin{tabular}{r r r r r}\toprule
+$k$ & 更新回数 & ① 従来補正 & ② 項別補正 & ③ 残差積\\\midrule
+16&2000&0.004070&0.004070&0.004107\\
+8&4000&0.007084&0.014904&0.006084\\
+4&8000&0.010823&0.082695&0.012391\\
+2&16000&0.017430&0.295605&0.033858\\\bottomrule
+\end{tabular}
+\end{center}
+最終の全タイル再生MSE（合計30波面で学習）．実験②は強度を不偏にしたが通常MSEの分散ペナルティが残っている．特に $k=2$ の干渉補正倍率120は推定量を大きく変動させ得る．実験③は実験②より大幅に改善し，全条件で平均強度比が従来法より1に近づいた．ただし $k=4,2$ では従来法よりMSEが大きかった．この段階で勾配分散が課題であるという仮説を立てた．
+
+\subsection{U統計量の追加実験（位相面 $k=4$）}
+\begin{center}
+\begin{tabular}{l r r r r r}\toprule
+条件 & $M$ & $B$ & 更新 & 再生MSE & 強度比\\\midrule
+③-A &30&2&8000&0.012391&1.0046\\
+③-B &100&2&2400&0.010016&0.9723\\
+④-A &30&30&8000&0.008602&1.0051\\
+④-B &100&100&2400&0.006599&0.9918\\\bottomrule
+\end{tabular}
+\end{center}
+4条件の学習伝播回数は同じ240万回（1波面・1区間の順伝播または随伴を1回と数える）．この条件では自己項計算のため $Z_1$ で4回のタイル別ASMを行う．1更新の伝播回数は $2M(1+k)=10M$ なので，30波面8000更新と100波面2400更新で揃う．学習時間はそれぞれ212.1，195.9，204.3，192.8秒（評価・保存を除く）．
+
+30波面での改善率は約30.6\%，100波面での改善率は約34.1\%となる．30波面Uは同予算の100波面独立残差積よりもMSEが約14.1\%低い．ただしマスク独立化とU統計量を同時に変更しているため，MSEの改善全てをU統計量単独の効果とは言えない．
+
+\subsection{固定ホログラムで測定した勾配分散}
+30波面・16試行の診断で，独立残差積・2マスクの分散traceを $V_0$ としたとき
+\begin{align}
+V_{\mathrm{split},2}&=V_0,\\
+V_{\mathrm{split},30}&=0.566V_0,\\
+V_{\mathrm{U},30}&=0.519\times0.566V_0\simeq0.294V_0.
+\end{align}
+マスクの独立化で43.4\%低下し，全組み合わせ利用でさらに48.1\%低下した．合計の削減率は約70.6\%である．勾配ベクトルの二乗平均平方根の比は $\sqrt{0.294}\simeq0.542$ となる．これは固定ホログラムの標本分散であり，学習全体の分散や複数seed間の分散ではない．また前節の損失分散の理論比とは別の量である．
+
+\subsection{100波面・8000更新を試す意味}
+100波面条件は8000更新をhorizonとするcosine減衰を2400更新で打ち切っている．
+\begin{equation}
+\eta(t)=\frac{0.05}{2}\left(1+\cos\frac{\pi t}{8000}\right),\qquad \eta(2400)\simeq0.03970.
+\end{equation}
+30波面条件ではLRが0に達しているため，同予算比較と同じ減衰進度での比較は異なる．以前の100波面独立残差積8000更新ではMSE 0.005182（800万伝播）だった．U統計量100波面8000更新はこの資料の時点では未検証である．改善が期待されるが，保証されるわけではない．チェックポイントがあれば同じパラメータ・Adam状態・乱数状態・スケジュールで残り5600更新を続けることが有効である．
+
+\subsection{研究上の限界と次の実験}
+現状の通常ASMでは，項別補正に必要なタイル別伝播が全画面FFTを繰り返すため，間引きなしや従来法と比較すると必ずしも計算量削減になっていない．大規模化ではshifted ASMや局所タイル伝播，recomputeなどと組み合わせることが重要である．
+
+実験の優先順位は，(1) 100波面U統計量8000更新の確認，(2) 代表的な複数seedでの再現性，(3) 固定ホログラムでの波面数・マスク数・勾配分散と実測時間の関係，(4) 所定MSEへの到達時間と累積伝播回数の比較，(5) より大規模なタイル伝播への適用である．全条件を極限まで収束させる必要はない．評価波面300枚は有限標本なので，必要に応じてより多数の独立波面や不偏評価損失で確認する．
+
+\section{まとめ：各手法が何を改善するか}
+\begin{center}
+\begin{tabularx}{\linewidth}{l X X}\toprule
+手法 & 期待損失 & 主な特徴\\\midrule
+① 一律補正 & $\norm{I-T+b_I}^2+V_I$ & 強度バイアスと分散ペナルティが残る\\
+② 項別補正 & $L+V_I$ & 強度は不偏，分散ペナルティは残る\\
+③ 独立残差積 & $L$ & 損失・勾配も不偏，勾配ノイズは残る\\
+④ U統計量 & $L$ & 同じ独立サンプルに対し分散を削減\\\bottomrule
+\end{tabularx}
+\end{center}
+今回の理論は，元の全タイル・無限波面の期待目的関数を保ちながら，確率的なサンプリングで勾配を推定するためのものである．正しい期待値と有限予算での再生精度は異なる．そのため今後は不偏性を保ったまま，光伝播にかかるコストと勾配ノイズの両方を減らすことが研究上の課題となる．
+
+\section*{参考文献・実験資料}
+\addcontentsline{toc}{section}{参考文献・実験資料}
+\begin{enumerate}
+\item R. Suda, M. Naruse, and R. Horisaki, ``Incoherent computer-generated holography,'' \emph{Optics Letters} 47, 3844--3847 (2022). \href{https://doi.org/10.1364/OL.464454}{doi:10.1364/OL.464454}. 最適化30波面，数値再生300波面の実験条件（p.~3846）．
+\item R. Horisaki et al., ``Compressive propagation with coherence,'' \emph{Optics Letters} 47, 613--616 (2022). \href{https://doi.org/10.1364/OL.444772}{doi:10.1364/OL.444772}. Fig.~3で数十波面を用いた圧縮伝播による最適化性能を評価．今回のタイル間引きでも30波面が十分であるという保証ではない．
+\item W. Hoeffding, ``A class of statistics with asymptotically normal distribution,'' \emph{Annals of Mathematical Statistics} 19, 293--325 (1948). \href{https://doi.org/10.1214/aoms/1177730196}{doi:10.1214/aoms/1177730196}. U統計量の古典的理論．
+\item D. G. Horvitz and D. J. Thompson, ``A generalization of sampling without replacement from a finite universe,'' \emph{Journal of the American Statistical Association} 47, 663--685 (1952). 包含確率の逆数による推定．
+\item X. Deng, F. Luan, B. Walter, K. Bala, and S. Marschner, ``Reconstructing Translucent Objects using Differentiable Rendering,'' SIGGRAPH (2022). \href{https://www.cs.cornell.edu/~xideng/deng22dsss.html}{研究紹介・論文}．逆レンダリングにおける二乗誤差のdual-buffer法．独立残差積と同じ考え方である．
+\item K. Yan et al., ``Differentiating Variance for Variance-Aware Inverse Rendering,'' SIGGRAPH Asia (2024). \href{https://doi.org/10.1145/3680528.3687603}{doi:10.1145/3680528.3687603}．レンダリングの分散とその微分を扱う関連研究．これらはCGHのタイル間引きそのものの先行研究ではないため，提案法の新規性については別途調査が必要である．
+\item 研究内資料：\href{https://docs.google.com/presentation/d/1XJMtSqQVofjQ3hA37G60byjRyx-rNXROBuWH6XlpPns/edit}{インコヒーレント光：ホログラム間引きの光量補正と干渉項}．
+\item 研究内資料（2026-11-24）：\href{https://docs.google.com/presentation/d/1NEyn_nhwGlUmSKTLZMv5NCOzN1KvPhpF_aPJSmj97dA/edit}{実験① 従来補正と通常MSE}，\href{https://docs.google.com/presentation/d/17fY5hZMmMNOq_3EMCQfFLdM7V5xcF9s-AOlaBK674xk/edit}{実験② 項別補正とMSE}，\href{https://docs.google.com/presentation/d/1fHYlu8U2TpvFuQ8VUcuVoI_RH2BYafIE2OEj2pHUIJY/edit}{実験③ 項別補正と独立残差積}．
+\item 研究内資料（2026-11-24）：\href{https://docs.google.com/presentation/d/1vCX1Zlg80ScSXAFdg8h4fIm_0JtJUKs207HyLnsJ7iY/edit}{U統計量 位相面間引き $k=4$}．第5，6，11，14，15ページを中心に使用．実験値は保存済み資料に基づき，このノートでは新規実験を行っていない．
+\end{enumerate}
+\end{document}
