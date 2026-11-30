@@ -93,8 +93,16 @@ def execute(args):
         raise RuntimeError("This benchmark requires CUDA with the existing in-place 2D cuFFT backend")
     n, t = args.case[0]
     c = ComparisonConfig(n, t, args.region, 1 if args.coherent else args.wavefronts,
-                         z1=.03 if args.coherent else .05, rate=.02 if args.coherent else .05,
-                         paired=args.paired, skip_zero=not args.no_skip)
+                         z1=.03 if args.coherent else .05, rate=.05,
+                         paired=args.paired, skip_zero=not args.no_skip, cache_transfer=args.cache_transfer,)
+    if args.cache_transfer and (
+        args.coherent
+        or args.method[0] != "shifted_gpu"
+        or args.observation != "patch"
+    ):
+        raise ValueError(
+            "Cache experiment requires incoherent shifted_gpu patch"
+        )
     method = args.method[0]
     result = dict(method=method, config=asdict(c), metadata=metadata(args),
                   propagation_mask="none" if method == "asm_gpu" else c.mask_type,
@@ -135,6 +143,8 @@ def execute(args):
             model.state.update_parameters()
             del loss, residual, source
         model.state.initialize(target, seed=c.phase_seed)
+        if args.cache_transfer:
+            model.stages[1].clear_pair_transfer_cache()
         del target
         gc.collect()
         torch.cuda.synchronize()
@@ -235,6 +245,7 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache-transfer",action="store_true")
     parser.add_argument("output", type=Path)
     parser.add_argument("--case", type=int, nargs=2, action="append")
     parser.add_argument("--method", choices=METHODS, action="append")
@@ -274,7 +285,7 @@ def main():
                     "--scratch-parent", str(args.scratch_parent)]
             if args.region is not None:
                 call.extend(("--region", str(args.region)))
-            for flag in ("paired", "no_skip", "audit", "coherent"):
+            for flag in ("paired", "no_skip", "audit", "coherent", "cache_transfer"):
                 if getattr(args, flag):
                     call.append("--"+flag.replace("_", "-"))
             print(f"Running N={n}, T={t}, method={method}", flush=True)

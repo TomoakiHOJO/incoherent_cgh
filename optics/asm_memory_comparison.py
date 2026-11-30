@@ -42,6 +42,9 @@ class ComparisonConfig:
     patch_seed: int = 45
     paired: bool = False
     skip_zero: bool = True
+    paired: bool = False
+    skip_zero: bool = True
+    cache_transfer: bool = False
 
     def __post_init__(self):
         if any(not isinstance(x, int) or isinstance(x, bool) or x < 1
@@ -92,7 +95,7 @@ class MatchedIncoherentComparison:
             self.stream = None
         else:
             self.stages = tuple(IncoherentTilePropagation(
-                execution_mode="memory", transfer_phase_dtype=torch.float32,
+                execution_mode="memory", transfer_phase_dtype=torch.float32, cache_transfer=config.cache_transfer,
                 field_size=config.size, tile_size=config.tile, wavelength=config.wavelength,
                 z=distance, pitch=config.pitch, pad_factor=2, bandlimit=config.bandlimit,
                 mask_type=config.mask_type, mask_delta_pixels=config.mask_delta_pixels,
@@ -149,6 +152,11 @@ class MatchedIncoherentComparison:
             elif stage.base._base is not None:
                 result[label+".H0"] = stage.base._base
                 result[label+".frequency"] = stage.base._frequency
+            if self.stream is not None:
+                for i, value in enumerate(
+                    stage._pair_transfer_cache.values()
+                ):
+                    result[f"{label}.cached_H.{i}"] = value
         return result
 
     @torch.no_grad()
@@ -196,8 +204,13 @@ class MatchedIncoherentComparison:
     @torch.no_grad()
     def forward(self, source, origin):
         self._observations(origin)
-        # Zero the two retained gradient planes at iteration start, including
-        # the SSD tile writes in the measured forward stage.
+
+        if self.stream is not None and self.config.cache_transfer:
+            if origin is None:
+                raise ValueError(
+                    "Cache experiment requires patch observation"
+                )
+            self.stages[1].clear_pair_transfer_cache()
         self.state.begin_gradients()
         n, t = self.config.size, self.config.tile
         pixels = n*n if origin is None else t*t

@@ -29,8 +29,8 @@ class _SequentialTilePropagation(torch.autograd.Function):
 class IncoherentTilePropagation(ShiftedASMPatchPropagator):
     """One output patch or a complete grid, with identical transfers in both modes."""
 
-    def __init__(self, *, execution_mode, transfer_phase_dtype=torch.float64, **options):
-        super().__init__(patch_size=options["tile_size"], allow_partial=True, **options)
+    def __init__(self, *, execution_mode, transfer_phase_dtype=torch.float64, cache_transfer=False, **options):
+        super().__init__(patch_size=options["tile_size"], allow_partial=True,  **options)
         self.execution_mode = execution_mode
         self.base = (ShiftedASMBaseTransfer(mask_dtype=torch.float32, phase_dtype=transfer_phase_dtype)
                      if self.bandlimit else None)
@@ -43,6 +43,8 @@ class IncoherentTilePropagation(ShiftedASMPatchPropagator):
         self.crop = self._window((offset, offset))
         self._transfer_key = None
         self._shift_cache = {}
+        self.cache_transfer = cache_transfer
+        self._pair_transfer_cache = {}
 
     def _window(self, origin):
         top, left = origin
@@ -63,21 +65,67 @@ class IncoherentTilePropagation(ShiftedASMPatchPropagator):
                 return shifted_asm_transfer_function(self.fft_size, bandlimit=False, **options)
         return self.base.transfer(self.fft_size, **options)
 
-    def tile_pair(self, value, input_origin, output_origin, *, adjoint=False):
-        """Apply one tile pair using its exclusively owned transfer."""
-        shift = (output_origin[0] - input_origin[0], output_origin[1] - input_origin[1])
-        transfer = self._transfer(shift, value)
-        if adjoint:
-            return owned_tile_adjoint_inplace(value, transfer, self.crop, self.fft)
-        return propagate_inplace(value, transfer, self.crop, self.fft)
+    def _pair_transfer(self, shift, value):
+        if not self.cache_transfer:
+            return self._transfer(shift, value)
 
-    def add_pair_forward_and_adjoint(self, forward_sum, value, gradient,
-                                     input_origin, output_origin):
-        """Accumulate one forward contribution and reuse its transfer in the adjoint."""
-        shift = (output_origin[0] - input_origin[0], output_origin[1] - input_origin[1])
-        transfer = self._transfer(shift, value)
-        forward_sum.add_(propagate_inplace(value, transfer, self.crop, self.fft))
-        return owned_tile_adjoint_inplace(gradient, transfer, self.crop, self.fft)
+        key = (shift, value.device, value.dtype)
+
+        if key not in self._pair_transfer_cache:
+            self._pair_transfer_cache[key] = self._transfer(
+                shift, value
+            )
+
+        return self._pair_transfer_cache[key]
+
+    def clear_pair_transfer_cache(self):
+        self._pair_transfer_cache.clear()
+
+    def tile_pair(self, value, input_origin,
+                output_origin, *, adjoint=False):
+
+        shift = (
+            output_origin[0] - input_origin[0],
+            output_origin[1] - input_origin[1]
+        )
+
+        transfer = self._pair_transfer(shift, value)
+
+        if adjoint:
+            if self.cache_transfer:
+                transfer = transfer.clone()
+
+            return owned_tile_adjoint_inplace(
+                value, transfer, self.crop, self.fft
+            )
+
+        return propagate_inplace(
+            value, transfer, self.crop, self.fft
+        )
+
+    def add_pair_forward_and_adjoint(
+            self, forward_sum, value, gradient,
+            input_origin, output_origin):
+
+        shift = (
+            output_origin[0] - input_origin[0],
+            output_origin[1] - input_origin[1]
+        )
+
+        transfer = self._pair_transfer(shift, value)
+
+        forward_sum.add_(
+            propagate_inplace(
+                value, transfer, self.crop, self.fft
+            )
+        )
+
+        if self.cache_transfer:
+            transfer = transfer.clone()
+
+        return owned_tile_adjoint_inplace(
+            gradient, transfer, self.crop, self.fft
+        )
 
     def sequential(self, value, origin, *, adjoint=False):
         n = self.tile_size
