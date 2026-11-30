@@ -12,10 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from optics.experiment_utils import get_output_directory
-from optics.coherent_inverse import (
-    GRADIENT_MODES, configured_learning_rate as _configured_learning_rate,
-    evaluate_full_field, learning_rate_for_iteration, optimize_single_patch,
-)
+from optics.coherent_inverse import GRADIENT_MODES, evaluate_full_field, optimize_single_patch
 from optics.image_utils import overlapping_patch_mse
 from optics.patch_sampling import sample_inside_patch as select_random_patch
 from optics.phase_utils import make_initial_phase
@@ -52,10 +49,6 @@ OUTPUT_DIR = get_output_directory(PROJECT_ROOT, __file__)
 PATCH_SAMPLING_DESCRIPTION = (
     "uniform independent integer top/left origins"
 )
-
-
-def configured_learning_rate(iteration):
-    return _configured_learning_rate(iteration, LR, USE_LEARNING_RATE_SCHEDULE)
 
 
 def optimize(target_intensity, patch_propagation, full_propagation, *,

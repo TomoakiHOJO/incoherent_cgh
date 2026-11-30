@@ -1,12 +1,19 @@
 """2段伝播の数値勾配、インコヒーレント平均、振幅射影を検証する。"""
 
+import contextlib
+import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import matplotlib
 import torch
 
 matplotlib.use("Agg")
 
+from example_inc import inverse_asm
 from optics.incoherent import (
     IncoherentTwoHologram,
     evaluate,
@@ -17,6 +24,34 @@ from optics.image_utils import mean_squared_error
 
 
 class IncoherentInverseASMTest(unittest.TestCase):
+    def test_cli_learning_rates_are_applied_to_both_adam_groups(self):
+        cases = (
+            ([], "fixed", [(0.04, 0.02)] * 3),
+            (["--lr-schedule", "cosine"], "cosine", [(0.04, 0.02), (0.02, 0.01), (0.0, 0.0)]),
+        )
+        for flags, schedule, expected in cases:
+            with self.subTest(schedule=schedule), tempfile.TemporaryDirectory() as output:
+                args = inverse_asm.parse_args([
+                    "--device", "cpu", "--size", "12", "--steps", "3",
+                    "--train-wavefronts", "2", "--eval-wavefronts", "2",
+                    "--lr-amplitude", "0.04", "--lr-phase", "0.02",
+                    "--output-dir", output, *flags,
+                ])
+                rates = []
+
+                def record_step(optimizer, amplitude, phase, *, amplitude_max):
+                    rates.append(tuple(group["lr"] for group in optimizer.param_groups))
+                    projected_step(optimizer, amplitude, phase, amplitude_max=amplitude_max)
+
+                with patch("optics.incoherent_experiment.projected_step", side_effect=record_step):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        inverse_asm.run(args)
+
+                self.assertEqual(rates, expected)
+                config = json.loads((Path(output) / "run_config.json").read_text())
+                self.assertEqual(config["lr_schedule"], schedule)
+                self.assertEqual((config["lr_amplitude"], config["lr_phase"]), expected[0])
+
     def test_opposite_wavefronts_do_not_cancel_intensities(self):
         # w と -w は複素振幅平均なら0になるが、強度平均は a^2。
         model = IncoherentTwoHologram(8, 633e-9, 10e-6, 0, 0)

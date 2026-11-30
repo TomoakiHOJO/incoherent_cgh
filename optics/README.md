@@ -35,6 +35,8 @@
 
 目標強度と損失は [image_utils.py](image_utils.py)、評価指標は [image_metrics.py](image_metrics.py)、初期位相と位相の折り返しは [phase_utils.py](phase_utils.py) を参照してください。
 
+固定学習率とcosine減衰は [experiment_utils.py](experiment_utils.py) の `scheduled_learning_rate` を使います。反復番号は0始まりで、減衰期間は実際の更新回数と独立に指定できます。
+
 ## 新しい実験を作るとき
 
 まず用途が近い `optics/` の関数・クラスを確認し、光学条件、損失の正規化、乱数や更新順序が合う処理をインポートして使います。実験ごとの条件と入出力は `examples/` または `example_inc/`、汎用の保存・描画・計測は `utils/` に置きます。

@@ -15,6 +15,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent_sampling import masked_asm_step, tile_selection_mask
 from optics.incoherent import (
     evaluate_reference_waves as evaluate, make_asm_incoherent_model, random_wavefronts_on_device as waves,
@@ -150,7 +151,7 @@ def run(out, device, expected_selections, eval_every, seed, eval_wavefronts=DEFA
             budget = budgets[name]
             if step>budget:
                 continue
-            rate = (LR_START/2)*(1+math.cos(math.pi*(step-1)/(budget-1))) if budget>1 else LR_START
+            rate = scheduled_learning_rate(step - 1, LR_START, budget, use_schedule=True)
             amplitude, phase = params[name]
             opt = optimizers[name]
             opt.param_groups[0]["lr"] = rate

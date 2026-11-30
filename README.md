@@ -33,6 +33,8 @@ FFT・伝達関数との積・IFFTの作業バッファを再利用できます�
 全画面のMSEでAdamを更新します。既定の `direct` は通常の自動微分を使います。
 `run_config.json` にモードとFFTバックエンドを保存します。
 
+学習率は固定または初期値から0へのcosine減衰を選べます。通常ASMの実験に切り替えを追加する手順は [学習率の設定](docs/experiment_coding_guide.md#学習率の設定) を参照してください。
+
 ## 目標画像と MSE の共通関数
 
 ```python

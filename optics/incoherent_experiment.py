@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from torch import nn
 from optics.patch_sampling import sample_screen_patches
-from optics.experiment_utils import get_output_directory
+from optics.experiment_utils import get_output_directory, scheduled_learning_rate
 from optics.image_metrics import compute_image_metrics, compute_intensity_statistics, json_safe_number
 from optics.image_utils import load_target_intensity
 from optics.incoherent import (
@@ -66,8 +66,12 @@ def add_inverse_arguments(parser, project_root):
     parser.add_argument('--full-eval-interval', type=int, default=0)
     parser.add_argument('--patch-sampling', choices=('random_partial','grid'), default='random_partial')
     parser.add_argument('--shared-patch-origin', action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument('--lr-amplitude', type=float, default=0.05)
-    parser.add_argument('--lr-phase', type=float, default=0.05)
+    parser.add_argument('--lr-amplitude', type=float, default=0.05,
+                        help='Initial Adam learning rate for amplitude (default: 0.05)')
+    parser.add_argument('--lr-phase', type=float, default=0.05,
+                        help='Initial Adam learning rate for phase (default: 0.05)')
+    parser.add_argument('--lr-schedule', choices=('fixed', 'cosine'), default='fixed',
+                        help='Fixed rates (default) or cosine decay to zero on the last update')
     parser.add_argument('--amplitude-max', type=float, default=4.0,
                         help='Numerical amplitude upper bound (default: 4)')
     parser.add_argument('--initial-amplitude', type=float, default=1.0)
@@ -124,6 +128,7 @@ def model_from_args(args, *, reference=False):
 
 def inverse_run_config(args, output):
     config={key:str(value) if isinstance(value,Path) else value for key,value in vars(args).items()}
+    config.setdefault('lr_schedule', 'fixed')
     for key in ('zh','z1','z2'):
         config.pop(key)
     config.update(geometry_schema=2,Zh=args.zh,Z1=args.z1,Z2=args.z2,
@@ -221,6 +226,7 @@ def run_inverse(args,project_root,script_file):
     adam_fused = args.gradient_mode in ('memory', 'speed') and args.device == 'cuda'
     optimizer=torch.optim.Adam([{'params':[amplitude],'lr':args.lr_amplitude},
                                 {'params':[phase],'lr':args.lr_phase}], fused=adam_fused or None)
+    initial_rates = (args.lr_amplitude, args.lr_phase)
     train_batch_size = 1 if memory_mode else args.train_batch_size
     eval_batch_size = 1 if memory_mode else args.eval_batch_size
     generator=torch.Generator().manual_seed(args.seed+1)
@@ -235,6 +241,7 @@ def run_inverse(args,project_root,script_file):
     output=get_output_directory(project_root,script_file,output_root='outputs_inc') if args.output_dir is None else args.output_dir.expanduser().resolve()
     output.mkdir(parents=True,exist_ok=True)
     config=inverse_run_config(args,output)
+    use_lr_schedule = config['lr_schedule'] == 'cosine'
     config['patch_loss_scales']=scales
     config['adam_fused']=adam_fused
     config['training_wavefront_policy'] = (
@@ -275,6 +282,8 @@ def run_inverse(args,project_root,script_file):
             loss.backward()
         if not all(parameter.grad is not None and torch.isfinite(parameter.grad).all() for parameter in (amplitude,phase)):
             raise RuntimeError('Missing or non-finite gradient')
+        for group, initial_lr in zip(optimizer.param_groups, initial_rates):
+            group['lr'] = scheduled_learning_rate(step, initial_lr, args.steps, use_schedule=use_lr_schedule)
         projected_step(optimizer,amplitude,phase,amplitude_max=args.amplitude_max)
         row={'step':step,'train_mse':loss.item(),'amplitude_min':amplitude.detach().min().item(),'amplitude_mean':amplitude.detach().mean().item(),'amplitude_max':amplitude.detach().max().item()}
         for label,value in predicted.items():

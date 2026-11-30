@@ -21,7 +21,8 @@ import torch
 ROOT=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT))
 from types import SimpleNamespace
-from optics.coherent_inverse import configured_learning_rate, evaluate_full_field
+from optics.coherent_inverse import evaluate_full_field
+from optics.experiment_utils import scheduled_learning_rate
 from archive.optics.supplemental_diagnostics import regularized_patch_step
 from optics.image_utils import overlapping_patch_mse
 from optics.patch_sampling import sample_overlapping_patch
@@ -101,7 +102,12 @@ def optimizer_with_penalty(weight,extra_history,evaluation_history):
             return penalty(unit, band)
 
         for step in range(settings.NUM_ITERS):
-            for group in opt.param_groups:group['lr']=configured_learning_rate(step, settings.LR, settings.USE_LEARNING_RATE_SCHEDULE)
+            rate = scheduled_learning_rate(
+                step, settings.LR, settings.NUM_ITERS,
+                use_schedule=settings.USE_LEARNING_RATE_SCHEDULE,
+            )
+            for group in opt.param_groups:
+                group['lr'] = rate
             top,left=sampler(settings.N,settings.PATCH_SIZE,generator)
             loss, reg, total = regularized_patch_step(
                 phi, log_amp, t, patch_propagation, opt, (top, left),

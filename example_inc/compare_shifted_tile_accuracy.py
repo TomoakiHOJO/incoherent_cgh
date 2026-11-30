@@ -1,7 +1,6 @@
 """Optimize separately at every tile length; evaluate with conventional ASM."""
 import argparse
 import hashlib
-import math
 import sys
 import time
 from pathlib import Path
@@ -11,6 +10,7 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.propagation_metrics import accumulate_wavefront_intensity, squared_relative_error as nmse
 from utils.study_io import metadata,save_json,write_csv
 from optics.incoherent import random_wavefronts_on_device as waves
@@ -114,7 +114,7 @@ def run(out,mask_policy='fixed16'):
         train_target=torch.tensor(target,device='cuda')
         for step in range(1,2001):
             incident=waves(30,n,rng,'cuda')
-            opt.param_groups[0]['lr']=.025*(1+math.cos(math.pi*(step-1)/1999))
+            opt.param_groups[0]['lr']=scheduled_learning_rate(step - 1, 0.05, 2000, use_schedule=True)
             opt.zero_grad(set_to_none=True)
             loss,ag,pg=training_model.loss_gradients(amp,phase,incident,train_target)
             if not torch.isfinite(loss):raise RuntimeError(f'Nonfinite T={t} step={step}')

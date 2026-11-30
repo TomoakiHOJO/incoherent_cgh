@@ -70,7 +70,10 @@ TARGET_IMAGE_PATH_Z2 = PROJECT_ROOT / 'data' / 'targets' / 'mandrill.tiff'
 ```
 
 プロジェクト直下 `incoherent_cgh/` で実行します。
-既定のN=256、波長633 nm、ピッチ10 µm、1000反復、Adam学習率は振幅・位相とも0.05です。
+既定のN=256、波長633 nm、ピッチ10 µm、1000反復、Adam学習率は振幅・位相とも固定で0.05です。
+`--lr-amplitude` と `--lr-phase` で個別に指定できます。
+`--lr-schedule cosine` を付けると、それぞれの初期値から `--steps` 回目の更新で0まで減衰します。
+1更新だけの場合は初期学習率を使います。設定は `run_config.json` に保存します。
 画素ごとの振幅aを全画素1、位相θをランダムで初期化します。
 aとθは全スクリーン・全波面で共有し、Adam更新後にaを既定で0〜4へクリップ、θを0〜2πへ折り返します。
 振幅上限は `--amplitude-max` で変更できます（例: `--amplitude-max 8`）。

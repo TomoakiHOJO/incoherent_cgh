@@ -1,7 +1,6 @@
 """Joint hologram thinning and shifted/full-ASM matched-exposure accuracy study."""
 import argparse
 import json
-import math
 import random
 import shutil
 import sys
@@ -14,6 +13,7 @@ import torch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from utils.study_io import metadata, save_json, write_csv
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent import evaluate_reference_waves as evaluate, make_asm_incoherent_model, random_wavefronts_on_device as waves
 from optics.image_utils import load_target_intensity
 from optics.incoherent import projected_step
@@ -114,7 +114,7 @@ def run(args):
             jj=(prng.sample(range(16),8)[:k] if plane=='both' else
                 drawn[:k] if plane=='phase' else list(range(16)))
             counts_a[ii]+=1;counts_p[jj]+=1
-            rate=.025*(1+math.cos(math.pi*(step-1)/(budget-1))) if budget>1 else .05
+            rate=scheduled_learning_rate(step - 1, 0.05, budget, use_schedule=True)
             optimizer.param_groups[0]['lr']=rate
             optimizer.zero_grad(set_to_none=True)
             if args.study=='joint':

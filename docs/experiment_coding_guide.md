@@ -36,10 +36,39 @@ SEED = 42
 | 解像度・タイル長 | `N` は画面の一辺、`TILE_SIZE` は入力タイルの一辺です。パッチ実験では `N % TILE_SIZE == 0`、`PATCH_SIZE == TILE_SIZE` にします。 |
 | 光学条件 | `Z` は伝搬距離、`PITCH` は画素ピッチ、`WAVELENGTH` は波長です。単位はメートルです。`0.03` は 30 mm、`10e-6` は 10 µm、`633e-9` は 633 nm です。 |
 | マスク・FFT | `PAD_FACTOR`、`BANDLIMIT`、`MASK_TYPE`、`MASK_DELTA_PIXELS`、`NYQUIST_AVERAGE`。タイル長だけを比較する場合は、マスク半幅を固定するか `T / 4` のように連動させるかを条件として記録します。 |
-| 学習と評価 | `NUM_ITERS`、`LR`、`INITIAL_PHASE`、`SEED`、`FULL_EVAL_INTERVAL`。A・B・C の既存コードで `USE_LEARNING_RATE_SCHEDULE=True` にすると、実装済みの学習率スケジュールが使われます。 |
+| 学習と評価 | `NUM_ITERS`、`LR`、`INITIAL_PHASE`、`SEED`、`FULL_EVAL_INTERVAL`。A・B・C の既存コードでは `USE_LEARNING_RATE_SCHEDULE=False` で `LR` に固定し、`True` で `NUM_ITERS` 回目の更新時に0となるcosine減衰を使います。 |
 | 目標画像 | `TARGET_IMAGE_PATH` を差し替えます。既存のコヒーレント例の目標強度は赤チャンネルを読み、平均・最大値の再正規化を行わない設定です。 |
 
 A・B・C の精度を比較するときは、初期位相・目標・マスク・更新回数の設定を確認し、同じ全画面の評価器で MSE を測ります。全タイルの既存例に初期位相の設定を足す場合は、コピー側で [make_initial_phase](../optics/phase_utils.py) を使えます。C の学習損失は重複する画素の誤差和をパッチ全体の画素数で割るので、精度比較には全画面 MSE を使います。 [C の損失とパラメータ](../README.md#周囲にはみ出すランダムパッチ)
+
+## 学習率の設定
+
+[`examples/inverseA.py`](../examples/inverseA.py) を起点にする場合は、共通関数をインポートし、設定をファイル先頭に置きます。既存のAdam初期化では `lr=LR` を使い、ループの先頭で各パラメータグループにその反復の学習率を設定します。
+
+```python
+from optics.experiment_utils import scheduled_learning_rate
+
+NUM_ITERS = 2000
+LR = 0.05
+USE_LEARNING_RATE_SCHEDULE = False
+
+# 既存のAdam初期化とバッファ設定の後
+for step in range(NUM_ITERS):
+    rate = scheduled_learning_rate(
+        step, LR, NUM_ITERS, use_schedule=USE_LEARNING_RATE_SCHEDULE,
+    )
+    for group in optimizer.param_groups:
+        group["lr"] = rate
+    loss = coherent_mse_step(
+        optimizer, phi, log_amplitude, propagation, target_intensity, training_buffers,
+        release_intermediates=gradient_mode == "memory", set_to_none=True,
+    )
+    # 既存の履歴記録
+```
+
+`True` なら反復0で `LR`、減衰期間の最後で0になります。1更新だけなら `LR` を使います。例えば8,000更新で0になる設定の途中を2,400更新で評価するときは、ループを2,400回とし、関数の第3引数には8,000を渡します。ログ上で更新回数を1始まりで数えるコードは、関数に `step - 1` を渡します。
+
+旧段階減衰を有効にしていたパッチ実験を現在のコードで実行すると、`LR` からcosine減衰します。旧結果の厳密な再現には、その実験を実行した時点のコードと保存済み設定を使ってください。
 
 ## optics を呼び出して実験を一から書く
 
@@ -138,7 +167,8 @@ A・B の実験に切り替えるときは `METHOD` を `"A"` または `"B"` �
 ```
 
 - `--zh` は振幅面から位相面、`--z1` は位相面からスクリーン1です。スクリーン2を追加する場合は `--z2` と `--target2`、必要に応じて `--method-z2` を指定します。
-- 振幅・位相の学習率は `--lr-amplitude` と `--lr-phase`、振幅上限は `--amplitude-max`、再現用の初期シードは `--seed` です。`--patch-sampling grid` で格子整列に変わります。
+- 振幅と位相の学習率は `--lr-amplitude` と `--lr-phase` で指定します。既定は固定で各0.05です。`--lr-schedule cosine` を付けると、各初期値から `--steps` 回目の更新で0まで減衰します。1更新だけなら初期値を使います。
+- 振幅上限は `--amplitude-max`、再現用の初期シードは `--seed` です。`--patch-sampling grid` で格子整列に変わります。
 - 保存先には `run_config.json` と `loss_history.csv`、強度・ホログラムの `.npy`、`quality_metrics.json` が入ります。再構成の数値評価には保存した強度を使います。
 
 第3章で**ホログラム面から残す入力タイルを変える**ときは、対応する研究用の入口を使います。

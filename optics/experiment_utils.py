@@ -1,8 +1,34 @@
 """実験スクリプトの共通設定と出力先。"""
 
+from math import cos, pi
 from pathlib import Path
 
 import torch
+
+
+def scheduled_learning_rate(
+    iteration: int,
+    initial_lr: float,
+    decay_iterations: int,
+    *,
+    use_schedule: bool,
+) -> float:
+    """Return the rate before a zero-based optimizer update.
+
+    Cosine decay reaches zero at index decay_iterations - 1 and stays there.
+    A one-update schedule uses initial_lr for its only update.
+    """
+    if iteration < 0:
+        raise ValueError("iteration must be nonnegative")
+    if not use_schedule:
+        return initial_lr
+    if decay_iterations < 1:
+        raise ValueError("decay_iterations must be positive")
+    if iteration == 0:
+        return initial_lr
+    if iteration >= decay_iterations - 1:
+        return 0.0
+    return 0.5 * initial_lr * (1 + cos(pi * iteration / (decay_iterations - 1)))
 
 
 def coherent_adam_uses_fused(gradient_mode: str, device: torch.device | str) -> bool:

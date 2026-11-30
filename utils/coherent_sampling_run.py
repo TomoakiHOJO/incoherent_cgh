@@ -1,12 +1,12 @@
 """Run shared coherent mask studies with checkpoint and result handling."""
 
-import math
 import random
 import time
 
 import numpy as np
 import torch
 
+from optics.experiment_utils import scheduled_learning_rate
 from optics.coherent_sampling import CoherentTileMaskEstimator, mask_estimation_loss, sample_coherent_masks
 from utils.study_io import read, save, stamp, status, sync, write_csv
 
@@ -91,7 +91,7 @@ def run_case(args, root, cfg, device, k, *, loss_method='field_u4'):
         masks = sample_coherent_masks(rng, args.mask_samples, k, tile_count=16)
         selections += np.bincount(np.asarray(masks).ravel(), minlength=16)
         optimizer.zero_grad(set_to_none=True)
-        optimizer.param_groups[0]['lr'] = .5*args.lr*(1+math.cos(math.pi*(step-1)/(steps-1)))
+        optimizer.param_groups[0]['lr'] = scheduled_learning_rate(step - 1, args.lr, steps, use_schedule=True)
         loss, images = mask_estimation_loss(model, phase, target, masks, log_amplitude, loss_method)
         loss.backward()
         if corrected:del images

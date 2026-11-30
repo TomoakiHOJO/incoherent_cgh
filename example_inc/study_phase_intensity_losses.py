@@ -4,7 +4,6 @@ import csv
 import gc
 import hashlib
 import json
-import math
 import random
 import shutil
 import sys
@@ -16,6 +15,7 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent_sampling import phase_estimator_backward
 from optics.incoherent_sampling import draw_mask, evaluate_estimator as evaluate
 from optics.incoherent import random_wavefronts_on_device as waves
@@ -240,7 +240,7 @@ def run_case(root,model,evaluation,target,method,k,*,cross_group_wavefronts=15):
         for tile in set(ids1)|set(ids2 or []):unions[tile]+=1
         w1=waves(group_size,256,g1,'cuda')
         w2=waves(group_size,256,g2,'cuda') if method=='pair_cross' else None
-        opt.param_groups[0]['lr']=.025*(1+math.cos(math.pi*(step-1)/(budget-1)))
+        opt.param_groups[0]['lr']=scheduled_learning_rate(step - 1, 0.05, budget, use_schedule=True)
         opt.zero_grad(set_to_none=True)
         loss, est = phase_estimator_backward(
             model, a, p, target, w1, ids1, method, second_waves=w2, second_ids=ids2,

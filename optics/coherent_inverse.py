@@ -7,7 +7,7 @@ from typing import Callable
 
 import torch
 
-from optics.experiment_utils import coherent_adam_uses_fused
+from optics.experiment_utils import coherent_adam_uses_fused, scheduled_learning_rate
 from optics.image_utils import mean_squared_error, overlapping_patch_mse
 from optics.patch_sampling import sample_inside_patch
 from optics.phase_utils import make_initial_phase, wrap_phase_in_place_
@@ -19,25 +19,6 @@ from optics.tiled_shifted_asm_sequential import SequentialTiledShiftedAngularSpe
 
 GRADIENT_MODES = ("direct", "recompute", "recompute-base-cache", "memory", "speed")
 PLANE_LABELS = ("A", "B")
-
-
-def configured_learning_rate(iteration, learning_rate, use_schedule):
-    if iteration < 0:
-        raise ValueError("iteration must be nonnegative")
-    return learning_rate_for_iteration(iteration) if use_schedule else learning_rate
-
-
-def learning_rate_for_iteration(iteration: int) -> float:
-    """Return the piecewise-constant learning rate for one iteration."""
-    if iteration < 0:
-        raise ValueError("iteration must be nonnegative")
-    if iteration < 500:
-        return 0.05
-    if iteration < 1000:
-        return 0.02
-    if iteration < 1500:
-        return 0.01
-    return 0.005
 
 
 @torch.no_grad()
@@ -152,7 +133,10 @@ def optimize_single_patch(
     final_intensity: torch.Tensor | None = None
     final_full_loss: torch.Tensor | None = None
     for step in range(settings.NUM_ITERS):
-        learning_rate = configured_learning_rate(step, settings.LR, settings.USE_LEARNING_RATE_SCHEDULE)
+        learning_rate = scheduled_learning_rate(
+            step, settings.LR, settings.NUM_ITERS,
+            use_schedule=settings.USE_LEARNING_RATE_SCHEDULE,
+        )
         for parameter_group in optimizer.param_groups:
             parameter_group["lr"] = learning_rate
         top, left = sampler(settings.N, settings.PATCH_SIZE, patch_generator)
@@ -275,8 +259,12 @@ def optimize_two_plane_patches(
     final_intensities = None
     final_losses = None
     for step in range(settings.NUM_ITERS):
+        learning_rate = scheduled_learning_rate(
+            step, settings.LR, settings.NUM_ITERS,
+            use_schedule=settings.USE_LEARNING_RATE_SCHEDULE,
+        )
         for parameter_group in optimizer.param_groups:
-            parameter_group["lr"] = configured_learning_rate(step, settings.LR, settings.USE_LEARNING_RATE_SCHEDULE)
+            parameter_group["lr"] = learning_rate
         origin_a = sampler(settings.N, settings.PATCH_SIZE, patch_generator)
         origins = {
             "A": origin_a,
@@ -392,8 +380,12 @@ def optimize_manual_patch(
     final_intensity: torch.Tensor | None = None
     final_full_loss: torch.Tensor | None = None
     for step in range(settings.NUM_ITERS):
+        learning_rate = scheduled_learning_rate(
+            step, settings.LR, settings.NUM_ITERS,
+            use_schedule=settings.USE_LEARNING_RATE_SCHEDULE,
+        )
         for group in optimizer.param_groups:
-            group["lr"] = configured_learning_rate(step, settings.LR, settings.USE_LEARNING_RATE_SCHEDULE)
+            group["lr"] = learning_rate
         top, left = patch_sampler(settings.N, settings.PATCH_SIZE, patch_generator)
         optimizer.zero_grad(set_to_none=True)
         with torch.no_grad():

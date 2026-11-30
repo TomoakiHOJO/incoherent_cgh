@@ -15,6 +15,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent_sampling import masked_asm_step, tile_selection_mask
 from utils.incoherent_checks import check_asm_masking
 from optics.incoherent import (
@@ -40,7 +41,7 @@ ARM = {
     "phase_half_gain2": ("phase", 2.),
     "amplitude_half_gain2": ("amplitude", 2.),
 }
-SCHEDULE = {1: .05, 1201: .01, 2401: .003, 3601: .001}
+LR = 0.05
 MIN_STEPS = 4300
 MAX_STEPS = 6400
 
@@ -69,9 +70,6 @@ def run(out, device, seed, max_steps, retained_counts=None, *, fixed_steps=False
         arms = {f"{plane}_{keep}": (plane, tile_count/keep, keep)
                 for plane in ("phase", "amplitude") for keep in retained_counts}
     masked_counts = sorted({keep for plane, _, keep in arms.values() if plane is not None})
-    schedule = dict(SCHEDULE)
-    if retained_counts is not None:
-        schedule.update({5001: .0003})
     validation = check_masking(device)
     out.mkdir(parents=True, exist_ok=False)
     target = load_target_intensity(ROOT / "data/targets/pepper.tiff", N, device,
@@ -80,7 +78,7 @@ def run(out, device, seed, max_steps, retained_counts=None, *, fixed_steps=False
     initial = make_initial_phase(N, device, "random", seed=seed)
     params = {name: (torch.ones_like(initial).requires_grad_(), initial.clone().requires_grad_())
               for name in arms}
-    opts = {name: torch.optim.Adam(p, lr=schedule[1], fused=True if device == "cuda" else None)
+    opts = {name: torch.optim.Adam(p, lr=LR, fused=True if device == "cuda" else None)
             for name, p in params.items()}
     rng = torch.Generator(device=device).manual_seed(seed+1)
     replay = torch.Generator(device=device).manual_seed(seed+2)
@@ -88,14 +86,16 @@ def run(out, device, seed, max_steps, retained_counts=None, *, fixed_steps=False
     reference = waves(M_EVAL, N, replay, device)
     np.save(out / "target.npy", target.cpu().numpy())
     source = ("example_inc/compare_asm_plane_subsampling.py", "example_inc/compare_incoherent_subsampling.py",
-              "optics/incoherent.py", "optics/propagation.py", "optics/phase_utils.py", "optics/image_utils.py")
+              "optics/incoherent.py", "optics/propagation.py", "optics/phase_utils.py",
+              "optics/image_utils.py", "optics/experiment_utils.py")
     config = dict(
         n=N, t=T, tiles=tile_count, retained_counts=masked_counts, arms=arms,
         initialization_seed=seed, training_wave_seed=seed+1, evaluation_wave_seed=seed+2, tile_seed=seed+4,
         training_wavefronts=M_TRAIN, evaluation_wavefronts=M_EVAL,
         z_h_mm=ZH*1000, z1_mm=Z1*1000, wavelength_nm=WAVELENGTH*1e9, pitch_um=PITCH*1e6,
         optimizer="Adam, amplitude clamp [0,4], phase wrap to 2π; scheduler preserves Adam state",
-        lr_schedule=schedule, eval_interval=INTERVAL, minimum_steps=MIN_STEPS, max_steps=max_steps,
+        lr_schedule=dict(name="cosine", start=LR, end=0.0, decay_iterations=max_steps),
+        eval_interval=INTERVAL, minimum_steps=MIN_STEPS, max_steps=max_steps,
         stop_rule=("Fixed optimizer-update budget" if fixed_steps else
                    "recent three checkpoint means change <1% versus previous three and recent range <2%; all arms"),
         snapshot_steps=sorted(snapshot_steps),
@@ -148,9 +148,9 @@ def run(out, device, seed, max_steps, retained_counts=None, *, fixed_steps=False
     checkpoint(0)
     stop = "fixed_steps" if fixed_steps else "max_steps"
     for step in range(1, max_steps+1):
-        if step in schedule:
-            for opt in opts.values():
-                opt.param_groups[0]["lr"] = schedule[step]
+        rate = scheduled_learning_rate(step - 1, LR, max_steps, use_schedule=True)
+        for opt in opts.values():
+            opt.param_groups[0]["lr"] = rate
         incident = waves(M_TRAIN, N, rng, device)
         ids = subset_rng.sample(range(tile_count), half)
         masks = {}

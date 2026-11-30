@@ -6,7 +6,6 @@ Adam update. Chunking changes execution only: MSE uses the global mean intensity
 import argparse
 import gc
 import hashlib
-import math
 import sys
 import time
 from pathlib import Path
@@ -16,6 +15,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.propagation_metrics import fixed_fields_diagnostic, image_diagnostics, mean_image
 from optics.incoherent import random_wavefronts_on_device as waves
 from utils.study_io import metadata, save_json, write_csv
@@ -92,7 +92,7 @@ def run(args):
         checkpoint(0)
         for step in range(1,args.updates+1):
             w=waves(30,n,rng,'cuda')
-            optimizer.param_groups[0]['lr']=.025*(1+math.cos(math.pi*(step-1)/max(1,args.updates-1)))
+            optimizer.param_groups[0]['lr']=scheduled_learning_rate(step - 1, 0.05, args.updates, use_schedule=True)
             optimizer.zero_grad(set_to_none=True)
             loss,ag,pg=model.loss_gradients_batched(a,p,w,target,batch_size=args.batch)
             if not torch.isfinite(loss) or not torch.isfinite(ag).all() or not torch.isfinite(pg).all():

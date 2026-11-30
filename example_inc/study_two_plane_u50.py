@@ -22,6 +22,7 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent_sampling import draw_two_plane_masks, two_plane_u_backward
 from utils.study_io import save, read, status, stamp, metadata, copy_to_drive
 from optics.incoherent_sampling import evaluate_estimator as evaluate
@@ -214,7 +215,7 @@ def train_case(root,case,profile):
         if ids[0] is not None:count_a+=np.bincount(np.asarray(ids[0]).ravel(),minlength=16)
         if ids[1] is not None:count_p+=np.bincount(np.asarray(ids[1]).ravel(),minlength=16)
         w=waves(50,256,g,'cuda');opt.zero_grad(set_to_none=True)
-        opt.param_groups[0]['lr']=.025*(1+math.cos(math.pi*(step-1)/(budget-1)))
+        opt.param_groups[0]['lr']=scheduled_learning_rate(step - 1, 0.05, budget, use_schedule=True)
         loss, y = two_plane_u_backward(optics, a, p, w, target, ids, batch, wave_batch)
         if not bool(torch.isfinite(loss)&torch.isfinite(a.grad).all()&torch.isfinite(p.grad).all()):
             raise RuntimeError(f'Nonfinite {case} at{step}')

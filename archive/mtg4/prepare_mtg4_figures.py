@@ -1,10 +1,11 @@
 """MTG4: matched T64 benchmarks and fresh full-cosine A/C patch training."""
-import argparse,csv,gc,hashlib,json,math,os,platform,subprocess,sys,time
+import argparse,csv,gc,hashlib,json,os,platform,subprocess,sys,time
 from pathlib import Path
 import numpy as np
 import torch
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent_experiment import add_inverse_arguments, validate_inverse_arguments
 from optics.incoherent_experiment import model_from_args,sample_screen_patches,inverse_run_config
 from optics.incoherent import random_wavefronts,projected_step,evaluate,screen_mse_terms
@@ -23,15 +24,11 @@ def csvsave(path,rows):
         w=csv.DictWriter(f,fieldnames=rows[0].keys());w.writeheader();w.writerows(rows)
 
 
-def lr_at(step,total=10000):
-    return .025*(1+math.cos(math.pi*(step-1)/(total-1)))
-
-
 def arguments(method):
     parser = argparse.ArgumentParser(description=__doc__)
     add_inverse_arguments(parser, ROOT)
     parser.set_defaults(method_z1='sampled_shifted', method_z2='sampled_shifted',
-                        eval_batch_size=1, full_eval_interval=100)
+                        eval_batch_size=1, full_eval_interval=100, lr_schedule='cosine')
     args = parser.parse_args(['--method-zh','shifted','--zh','.03','--z1','.05',
         '--steps','10000','--gradient-mode','direct','--device','cuda',
         '--train-wavefronts','30','--train-batch-size','1','--eval-wavefronts','300',
@@ -124,7 +121,7 @@ def train(root,method):
         torch.cuda.synchronize();tick=time.perf_counter()
         opt.zero_grad(set_to_none=True)
         w=random_wavefronts(30,256,wave_rng,'cuda');origin=sample_screen_patches(args,['Z1'],patch_rng)['Z1']
-        rate=lr_at(step)
+        rate=scheduled_learning_rate(step - 1, 0.05, 10000, use_schedule=True)
         for group in opt.param_groups:group['lr']=rate
         loss, intensity = batched_patch_gradient(fast, a, p, w, target, origin, scale=scale)
         projected_step(opt,a,p,amplitude_max=4)

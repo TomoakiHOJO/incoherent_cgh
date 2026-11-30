@@ -1,17 +1,20 @@
 """Checkpointed phase-mask U-statistic experiment runner."""
 
 import gc
-import math
 import random
 import time
 
 import numpy as np
 import torch
 
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent import projected_step, random_wavefronts_on_device as waves
 from optics.incoherent_sampling import draw_mask, evaluate_estimator as evaluate, phase_u_backward
 from optics.phase_utils import make_initial_phase
 from utils.study_io import read, save, stamp, status, write_csv
+
+
+COSINE_HORIZON = 8000
 
 
 def train_phase_u_statistic(root, name, setting, *, make_model, replay_reference=None):
@@ -29,7 +32,7 @@ def train_phase_u_statistic(root, name, setting, *, make_model, replay_reference
     cpdir = root/'_checkpoints'; cpdir.mkdir(exist_ok=True); cp = cpdir/(name+'.pt')
     if cp.exists():
         saved = torch.load(cp, map_location='cpu', weights_only=False)
-        assert saved['setting'] == setting and saved['cosine_horizon'] == 8000
+        assert saved['setting'] == setting and saved['cosine_horizon'] == COSINE_HORIZON
         with torch.no_grad():a.copy_(saved['a']); p.copy_(saved['p'])
         opt.load_state_dict(saved['optimizer']); g.set_state(saved['g']); rng.setstate(saved['rng'])
         start=saved['step']; rows=saved['rows']; seconds=saved['seconds']; selections=saved['selections']
@@ -70,7 +73,7 @@ def train_phase_u_statistic(root, name, setting, *, make_model, replay_reference
             for label, tensor in dict(amplitude=a, phase=p, intensity=image, difference=image-target).items():
                 np.save(dest/(label+'.npy'), tensor.detach().cpu().numpy())
             save(dest/'result.json', dict(row, status='complete', condition=name, **setting,
-                seed=42, cosine_horizon=8000, counts=model.counts, mask_appearances=selections.tolist(),
+                seed=42, cosine_horizon=COSINE_HORIZON, counts=model.counts, mask_appearances=selections.tolist(),
                 wavefront_tile_uses=selections.tolist(), mean_wavefront_tile_uses=float(selections.mean()),
                 peak_evaluation_allocated_mib=eval_peak, completed_utc=stamp()))
         torch.cuda.reset_peak_memory_stats()
@@ -80,7 +83,7 @@ def train_phase_u_statistic(root, name, setting, *, make_model, replay_reference
         b = setting['wavefronts']; ids = [draw_mask(rng, 4) for _ in range(b)]
         selections += np.bincount(np.asarray(ids).ravel(), minlength=16)
         w = waves(b, 256, g, 'cuda'); opt.zero_grad(set_to_none=True)
-        opt.param_groups[0]['lr'] = .025*(1+math.cos(math.pi*(step-1)/7999))
+        opt.param_groups[0]['lr'] = scheduled_learning_rate(step - 1, 0.05, COSINE_HORIZON, use_schedule=True)
         loss, estimates = phase_u_backward(model, a, p, w, ids, target)
         if not bool(torch.isfinite(loss)&torch.isfinite(a.grad).all()&torch.isfinite(p.grad).all()):
             raise RuntimeError(f'Nonfinite loss/gradient in {name} at{step}')
@@ -95,7 +98,7 @@ def train_phase_u_statistic(root, name, setting, *, make_model, replay_reference
             record(step); running.zero_(); window=0
             if step % 250 == 0 or step == setting['updates']:
                 temp=cp.with_suffix('.tmp')
-                torch.save(dict(setting=setting,cosine_horizon=8000,step=step,a=a.detach().cpu(),p=p.detach().cpu(),
+                torch.save(dict(setting=setting,cosine_horizon=COSINE_HORIZON,step=step,a=a.detach().cpu(),p=p.detach().cpu(),
                     optimizer=opt.state_dict(),g=g.get_state(),rng=rng.getstate(),rows=rows,seconds=seconds,
                     selections=selections,counts=model.counts,peak=peak,reserved=reserved,eval_peak=eval_peak),temp)
                 temp.replace(cp)
