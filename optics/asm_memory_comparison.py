@@ -24,7 +24,7 @@ from optics.tile_support import window_at
 class ComparisonConfig:
     size: int
     tile: int
-    region: int
+    region: int | None = None
     wavefronts: int = 30
     wavelength: float = 633e-9
     pitch: float = 1e-5
@@ -45,10 +45,15 @@ class ComparisonConfig:
 
     def __post_init__(self):
         if any(not isinstance(x, int) or isinstance(x, bool) or x < 1
-               for x in (self.size, self.tile, self.region, self.wavefronts)):
-            raise ValueError("N, T, R and M must be positive integers")
-        if self.size % self.tile or self.size % self.region:
-            raise ValueError("T and R must divide N")
+               for x in (self.size, self.tile, self.wavefronts)):
+            raise ValueError("N, T and M must be positive integers")
+        if self.size % self.tile:
+            raise ValueError("T must divide N")
+        if self.region is not None and (
+            not isinstance(self.region, int) or isinstance(self.region, bool)
+            or self.region < 1 or self.size % self.region
+        ):
+            raise ValueError("The legacy RNG region must be a positive divisor of N")
         if any(not math.isfinite(x) or x <= 0 for x in (
                 self.wavelength, self.pitch, self.zh, self.z1, self.rate, self.amplitude_max)):
             raise ValueError("Optical and optimizer scales must be finite and positive")
@@ -73,6 +78,7 @@ class MatchedIncoherentComparison:
         self.config, self.method, self.device = config, method, torch.device(device)
         # Full ASM has no propagation/optimizer tile. T selects observations only.
         processing_side = config.size if method == "asm_gpu" else config.tile
+        self.wavefront_region_size = config.region if config.region is not None else processing_side
         self.state = ComparisonState(config.size, processing_side, device, directory=directory,
                                      rate=config.rate, amplitude_max=config.amplitude_max)
         self.origins = tuple(product(range(0, config.size, config.tile), repeat=2))
@@ -99,7 +105,7 @@ class MatchedIncoherentComparison:
 
     def source(self, generator):
         c = self.config
-        return RegionWavefrontReplay(c.wavefronts, c.size, generator, region_size=c.region)
+        return RegionWavefrontReplay(c.wavefronts, c.size, generator, region_size=self.wavefront_region_size)
 
     def _observations(self, origin):
         if origin is None:
@@ -147,8 +153,7 @@ class MatchedIncoherentComparison:
 
     @torch.no_grad()
     def _dense_phase(self, wave):
-        # Keep the R-region seeds and values; assemble each R region once,
-        # independently of the observation patch T. Reuse w as the input a*w.
+        # Request the full incident field and reuse its storage for a*w.
         full = (slice(0, self.config.size), slice(0, self.config.size))
         field = wave[full]
         field.mul_(self.state.read("amplitude", full))
@@ -260,8 +265,7 @@ class MatchedIncoherentComparison:
                 del phase_input
                 amplitude_gradient = self.stages[0].propagate_manual(gradient, adjoint=True)
                 del gradient
-                # Regenerate the identical incident wave, with each R region
-                # requested once, and reuse its storage for the contribution.
+                # Regenerate the forward incident field and reuse its storage.
                 value = wave[(slice(0, n), slice(0, n))]
                 value.mul_(amplitude_gradient.conj())
                 self.state.add(0, full, value.real)

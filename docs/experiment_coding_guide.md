@@ -140,13 +140,13 @@ A・B の実験に切り替えるときは `METHOD` を `"A"` または `"B"` �
 ```bash
 .venv/bin/python example_inc/benchmark_matched_asm_memory.py \
   outputs/matched_coherent_t_comparison \
-  --coherent --case 256 64 --case 256 32 --region 256 \
+  --coherent --case 256 64 --case 256 32 \
   --observation patch --warmups 1 --updates 3 \
   --method asm_gpu --method shifted_gpu --method shifted_ssd
 ```
 
 - `--observation patch` は共通の格子整列パッチ、`--observation full` は全画面を損失に使います。C の部分重複を含む原点列を使う比較には、それに合わせた観測条件が必要です。
-- `--region` はインコヒーレントの波面を再生成する領域の一辺です。`T` と `R` はどちらも `N` の約数にします。出力先には新しいフォルダを指定します。
+- `T` は `N` の約数にします。インコヒーレントの学習用波面は、通常ASMなら `N×N`、shifted ASMなら `T×T` ずつ生成します。出力先には新しいフォルダを指定します。
 - SSD の作業場所は `--scratch-parent` に既存のローカル WSL ディスク上のフォルダを指定できます。計測値は条件ごとの `result.json` と、全条件の `comparison.json` に入ります。
 - CLI から切り替えられるのは `--help` に表示される項目です。このランナーのコヒーレントの距離と学習率は、`execute` 内で `ComparisonConfig` に渡す設定です。変更する場合はランナーのコピー側で設定します。
 

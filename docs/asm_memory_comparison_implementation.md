@@ -12,7 +12,7 @@ WSL2のプロジェクト直下から、プロジェクトのPythonを使う。
 .venv/bin/python example_inc/benchmark_matched_asm_memory.py \
   outputs_inc/matched_memory_run \
   --case 1024 512 --case 2048 512 --case 4096 512 \
-  --region 256 --wavefronts 30 --warmups 1 --updates 3
+  --wavefronts 30 --warmups 1 --updates 3
 ```
 
 出力先は新規フォルダにする。各N/T/方式は独立した子プロセスで実行される。
@@ -40,7 +40,8 @@ log振幅・その勾配・Adam一次/二次状態の4スカラー。振幅はex
 - 光学条件: 波長633 nm、ピッチ10 µm、Zh=30 mm、Z1=50 mm、パディング各軸2倍。
 - 実数float32、複素数complex64、伝達関数の位相計算float32。
 - shiftedのみソフトマスク、半幅16 pitch単位、Nyquist端点平均あり。通常ASMは無マスク。
-- 乱数領域Rを伝播タイルTと分離。seed 43から波面seedとR領域seedを再生し、GPUで必要部分だけ生成する。
+- 学習用波面は、通常ASMでN×Nを一括生成し、shifted ASMでタイルごとのseedからT×TをGPUで再生成する。基準seedは43。各方式内で順・逆伝播の波面を再現し、同じ条件のshifted GPU/SSD間でも波面を揃える。
+- 旧計測条件の再現には `--region R` を指定する。実際の乱数生成単位は `result.json` の `execution_layout.random_generation_region` に記録する。
 - 振幅初期値1、位相seed 42の一様乱数、Pepper赤チャネルの最大値正規化ターゲット。
 - Adam: 学習率0.05、β=(0.9,0.999)、ε=1e-8。振幅[0,4]、位相[0,2π)へ射影。
 
@@ -115,7 +116,7 @@ allocator統計が主要指標で、追跡リストを理論的な最小必要�
 | 振幅面随伴場 | N² complex64 | T² complex64 | Zh随伴から振幅勾配積算まで |
 | FFT主配列 | (2N)² complex64 | (2T)² complex64 | 1回のFFT→乗算→IFFTと切り出しコピーまで |
 | シフト用H | — | (2T)² complex64 | マスク完成後から対象対の最終伝播/随伴まで |
-| w / exp(iθ) / 実数勾配寄与 | RまたはTの領域 | 同左 | その局所的な乗算/積算直後に解放 |
+| w / exp(iθ) / 実数勾配寄与 | 通常ASMはN、shifted ASMはT | shifted ASMはT | 乗算・積算後に解放 |
 
 ## 検証
 
@@ -127,7 +128,7 @@ allocator統計が主要指標で、追跡リストを理論的な最小必要�
 旧SSDの回帰テストと再現手順は [archive](../archive/README.md) を参照。
 GPU/SSD shifted間は複数反復の勾配・全Adam状態・パラメータを比較する。
 通常ASMとshiftedの完全一致は要求しない。
-追加テストはRとTの分離、ランダム/一様位相、パッチ/全観測、スキップ有無、
+追加テストは方式ごとの波面生成単位、旧R指定での波面再生、ランダム/一様位相、パッチ/全観測、スキップ有無、
 Nyquist境界、判定不可時のfallback、勾配領域再利用、更新の全体バリアを含む。
 
 
@@ -138,9 +139,10 @@ Nyquist境界、判定不可時のfallback、勾配領域再利用、更新の�
 全勾配の完成→両パラメータの全モーメント更新→パラメータ更新という順序は維持する。
 コヒーレント通常ASMの全体振幅勾配も、全面の寄与から1回で和を計算する。
 
-乱数の生成規則は変えない。同じR領域seedで波面を生成し、通常ASMでは各R領域を
+この時点では、同じR領域seedで波面を生成し、通常ASMでは各R領域を
 1回ずつ生成してN×Nへ組み立てる。a*wとして使用後に解放し、逆伝播では再生成する。
 TがRより小さい場合の同じR領域の重複生成をなくす。shifted側の生成・省略・積算方式は維持。
+2026-11-30以降の既定の生成単位は「共通の計算と保存先」を参照。
 
 通常ASMのAdam分母や位相乗算の一時領域もN由来になるため、旧ピーク値の使い回しは不可。
 result.jsonのexecution_layoutにelementwise_side、adam_side、random_generation_region、

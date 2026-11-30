@@ -46,7 +46,7 @@ def reference_intensity(model, amplitude, phase, source, origin):
     c = model.config
     result = 0
     for (wave,) in source.batches(1, amplitude.device):
-        dense = materialize_wave(wave, c.size, c.region, amplitude.device) * amplitude
+        dense = materialize_wave(wave, c.size, source.region_size, amplitude.device) * amplitude
         if model.stream is None:
             phase_input = standard_linear(dense, model.stages[0].otf)
         else:
@@ -93,7 +93,7 @@ def test_wavefront_regions_are_independent_of_access_order_and_propagation_tile(
 @pytest.mark.parametrize("origin", ((8, 0), None))
 @pytest.mark.parametrize("zero_phase", (False, True))
 def test_manual_gradients_and_adam_match_own_fft_autograd(tmp_path, device, method, origin, zero_phase):
-    c = ComparisonConfig(16, 8, 4, wavefronts=3, zh=.003, z1=.005, mask_delta_pixels=1)
+    c = ComparisonConfig(16, 8, wavefronts=3, zh=.003, z1=.005, mask_delta_pixels=1)
     model = MatchedIncoherentComparison(c, method, device,
                                       directory=tmp_path if method == "shifted_ssd" else None)
     target = torch.rand(16, 16, generator=torch.Generator().manual_seed(11)).numpy()
@@ -111,6 +111,7 @@ def test_manual_gradients_and_adam_match_own_fft_autograd(tmp_path, device, meth
               if not name.startswith("common.")}
     for _ in range(2):
         source = model.source(rng)
+        assert source.region_size == (c.size if method == "asm_gpu" else c.tile)
         expected = reference_intensity(model, *params, source, origin)
         reference_target = torch.as_tensor(target, device=device)
         if origin is not None:
@@ -153,7 +154,7 @@ def test_manual_gradients_and_adam_match_own_fft_autograd(tmp_path, device, meth
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("paired", (False, True))
 def test_shifted_storage_and_pruning_match_multistep(tmp_path, device, paired):
-    c = ComparisonConfig(32, 8, 4, wavefronts=2, zh=.00001, z1=.00002,
+    c = ComparisonConfig(32, 8, wavefronts=2, zh=.00001, z1=.00002,
                          mask_delta_pixels=1, paired=paired)
     models = [MatchedIncoherentComparison(replace(c, skip_zero=skip), method, device,
               directory=tmp_path / f"{method}_{skip}" if method == "shifted_ssd" else None)
@@ -200,7 +201,7 @@ def test_shifted_storage_and_pruning_match_multistep(tmp_path, device, paired):
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("method", ("asm_gpu", "shifted_gpu"))
 def test_resident_paths_do_not_offload_and_keep_nine_arrays(device, method, monkeypatch):
-    c = ComparisonConfig(16, 8, 4, wavefronts=2)
+    c = ComparisonConfig(16, 8, wavefronts=2)
     model = MatchedIncoherentComparison(c, method, device)
     model.state.initialize(np.ones((16, 16), dtype=np.float32))
     model.prepare()
@@ -245,7 +246,7 @@ def test_state_barriers_and_zero_gradient_moment_decay(tmp_path):
 @pytest.mark.parametrize("nyquist", (False, True))
 @pytest.mark.parametrize("distance", (.00001, .0001))
 def test_support_bound_including_nyquist_and_both_distances(nyquist, distance):
-    c = ComparisonConfig(48, 8, 4, wavefronts=1, zh=distance, z1=distance*2,
+    c = ComparisonConfig(48, 8, wavefronts=1, zh=distance, z1=distance*2,
                          nyquist_average=nyquist, mask_delta_pixels=1)
     model = MatchedIncoherentComparison(c, "shifted_gpu", "cpu")
     value = torch.ones(8, 8, dtype=torch.complex64)
@@ -264,7 +265,7 @@ def test_support_bound_including_nyquist_and_both_distances(nyquist, distance):
 
 
 def test_invalid_observation_and_existing_ssd_files_are_protected(tmp_path):
-    c = ComparisonConfig(16, 8, 4)
+    c = ComparisonConfig(16, 8)
     model = MatchedIncoherentComparison(c, "shifted_ssd", "cpu", directory=tmp_path)
     with pytest.raises(FileExistsError):
         MatchedIncoherentComparison(c, "shifted_ssd", "cpu", directory=tmp_path)
@@ -277,7 +278,7 @@ def test_invalid_observation_and_existing_ssd_files_are_protected(tmp_path):
     ("shifted_ssd", False), ("shifted_gpu", True), ("shifted_ssd", True)))
 @pytest.mark.parametrize("origin", ((4, 0), None))
 def test_production_iteration_never_calls_autograd(tmp_path, monkeypatch, device, method, paired, origin):
-    c = ComparisonConfig(8, 4, 2, wavefronts=2, paired=paired, mask_delta_pixels=1)
+    c = ComparisonConfig(8, 4, wavefronts=2, paired=paired, mask_delta_pixels=1)
     model = MatchedIncoherentComparison(c, method, device,
               directory=tmp_path if method == "shifted_ssd" else None)
     model.state.initialize(np.full((8, 8), .5, dtype=np.float32))
@@ -319,7 +320,7 @@ def test_full_asm_processing_and_updates_are_independent_of_observation_tile(dev
     import optics.cgh_comparison_state as state_module
 
     factory = MatchedCoherentComparison if coherent else MatchedIncoherentComparison
-    models = [factory(ComparisonConfig(16, t, 4, wavefronts=2), "asm_gpu", device)
+    models = [factory(ComparisonConfig(16, t, wavefronts=2), "asm_gpu", device)
               for t in (2, 4, 8)]
     for model in models:
         model.state.initialize(np.full((16, 16), .5, dtype=np.float32))
@@ -333,7 +334,9 @@ def test_full_asm_processing_and_updates_are_independent_of_observation_tile(dev
     def counted_generation(self, window):
         nonlocal calls
         calls += 1
-        return generate(self, window)
+        wave = generate(self, window)
+        assert wave.shape == (16, 16)
+        return wave
 
     def full_only(function):
         def checked(*args, **kwargs):
@@ -361,4 +364,4 @@ def test_full_asm_processing_and_updates_are_independent_of_observation_tile(dev
             else:
                 for actual, wanted in zip(values, expected):
                     torch.testing.assert_close(actual, wanted, rtol=0, atol=0)
-    assert counts == [0 if coherent else 3*2*(16//4)**2]*9
+    assert counts == [0 if coherent else 3*2]*9

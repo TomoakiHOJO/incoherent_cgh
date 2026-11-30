@@ -144,7 +144,7 @@ def execute(args):
             propagation="full N×N" if method == "asm_gpu" else "shifted T×T tiles",
             elementwise_side=n if method == "asm_gpu" else t,
             adam_side=model.state.tile,
-            random_generation_region=None if args.coherent else args.region,
+            random_generation_region=None if args.coherent else model.wavefront_region_size,
             observation_side=n if args.observation == "full" else t,
             full_asm_revision="fullfield_2026-11-26" if method == "asm_gpu" else None,
         )
@@ -238,7 +238,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--case", type=int, nargs=2, action="append")
     parser.add_argument("--method", choices=METHODS, action="append")
-    parser.add_argument("--region", type=int, default=256)
+    parser.add_argument("--region", type=int,
+                        help="Legacy reproduction: use a common RNG region side for all methods")
     parser.add_argument("--wavefronts", type=int, default=30)
     parser.add_argument("--updates", type=int, default=3)
     parser.add_argument("--warmups", type=int, default=1)
@@ -267,10 +268,12 @@ def main():
         for method in args.method or METHODS:
             destination = args.output/f"n{n}_t{t}_{method}"
             call = [sys.executable, str(Path(__file__).resolve()), str(destination), "--worker",
-                    "--case", str(n), str(t), "--method", method, "--region", str(args.region),
+                    "--case", str(n), str(t), "--method", method,
                     "--wavefronts", str(args.wavefronts), "--updates", str(args.updates),
                     "--warmups", str(args.warmups), "--observation", args.observation,
                     "--scratch-parent", str(args.scratch_parent)]
+            if args.region is not None:
+                call.extend(("--region", str(args.region)))
             for flag in ("paired", "no_skip", "audit", "coherent"):
                 if getattr(args, flag):
                     call.append("--"+flag.replace("_", "-"))
