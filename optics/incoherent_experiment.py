@@ -64,6 +64,12 @@ def add_inverse_arguments(parser, project_root):
     parser.add_argument('--wavefront-generation', choices=('auto', 'full', 'tile'), default='auto',
                         help='auto uses tile seeds with memory + shifted Zh + sampled screens')
     parser.add_argument('--full-eval-interval', type=int, default=0)
+    parser.add_argument('--measure-training', action='store_true',
+                        help='Measure learning updates and evaluate both intervals with full ASM')
+    parser.add_argument('--target-mse', type=float, default=None,
+                        help='Stop at the first measured evaluation at or below this total MSE')
+    parser.add_argument('--max-training-seconds', type=float, default=None,
+                        help='Cumulative learning budget, checked after every complete update')
     parser.add_argument('--patch-sampling', choices=('random_partial','grid'), default='random_partial')
     parser.add_argument('--shared-patch-origin', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--lr-amplitude', type=float, default=0.05,
@@ -98,6 +104,15 @@ def validate_inverse_arguments(parser, args):
         parser.error('--target2 requires --z2')
     if args.full_eval_interval < 0:
         parser.error('--full-eval-interval must be nonnegative')
+    for name in ('target_mse', 'max_training_seconds'):
+        value = getattr(args, name, None)
+        if value is not None:
+            if not getattr(args, 'measure_training', False):
+                parser.error(f'{name} requires --measure-training')
+            if not math.isfinite(value) or value <= 0:
+                parser.error(f'{name} must be positive and finite')
+    if getattr(args, 'measure_training', False) and args.full_eval_interval == 0:
+        parser.error('--measure-training requires a positive --full-eval-interval')
     if not 0 < args.initial_amplitude <= args.amplitude_max:
         parser.error('--initial-amplitude must be positive and <= --amplitude-max')
     methods=[args.method_zh,args.method_z1]+([args.method_z2] if args.z2 is not None else [])
@@ -213,6 +228,39 @@ def save_inverse_results(output,args,target,initial,reconstructed,amplitude,phas
     return quality
 
 
+class _TrainingMeasurement:
+    def __init__(self, args):
+        self.cuda = torch.device(args.device) if args.device == 'cuda' else None
+        self.seconds = 0.0
+        self.peak = 0 if self.cuda is not None else None
+        self.target_mse = args.target_mse
+        self.budget = args.max_training_seconds
+
+    def synchronize(self):
+        if self.cuda is not None:
+            torch.cuda.synchronize(self.cuda)
+
+    def start_update(self):
+        self.synchronize()
+        if self.cuda is not None:
+            torch.cuda.reset_peak_memory_stats(self.cuda)
+        return time.perf_counter()
+
+    def finish_update(self, start):
+        self.synchronize()
+        self.seconds += time.perf_counter() - start
+        if self.cuda is not None:
+            self.peak = max(self.peak, torch.cuda.max_memory_allocated(self.cuda))
+
+    @property
+    def budget_exhausted(self):
+        return self.budget is not None and self.seconds >= self.budget
+
+    def reached(self, mse):
+        in_budget = self.budget is None or self.seconds <= self.budget
+        return self.target_mse is not None and in_budget and mse <= self.target_mse
+
+
 def run_inverse(args,project_root,script_file):
     if args.z2 is not None and args.target2 is None:
         args.target2=Path(project_root)/'data/targets/mandrill.tiff'
@@ -222,13 +270,14 @@ def run_inverse(args,project_root,script_file):
     model=model_from_args(args)
     amplitude=nn.Parameter(torch.full((args.size,args.size),args.initial_amplitude,device=args.device))
     phase=nn.Parameter(make_initial_phase(args.size,args.device,args.initial_phase,seed=args.seed))
+    measurement = _TrainingMeasurement(args) if getattr(args, 'measure_training', False) else None
     memory_mode = args.gradient_mode == 'memory'
     adam_fused = args.gradient_mode in ('memory', 'speed') and args.device == 'cuda'
     optimizer=torch.optim.Adam([{'params':[amplitude],'lr':args.lr_amplitude},
                                 {'params':[phase],'lr':args.lr_phase}], fused=adam_fused or None)
     initial_rates = (args.lr_amplitude, args.lr_phase)
     train_batch_size = 1 if memory_mode else args.train_batch_size
-    eval_batch_size = 1 if memory_mode else args.eval_batch_size
+    eval_batch_size = 1 if memory_mode and measurement is None else args.eval_batch_size
     generator=torch.Generator().manual_seed(args.seed+1)
     patch_generator=torch.Generator().manual_seed(args.seed+3)
     sampled=[label for label in targets if getattr(args,'method_'+label.lower())=='sampled_shifted']
@@ -252,17 +301,59 @@ def run_inverse(args,project_root,script_file):
                                           else args.train_wavefronts)
     config['effective_eval_batch_size']=eval_batch_size
     config['stream_phase_tiles'] = stream_phase_tiles
+    if measurement is not None:
+        config.update(evaluation_propagation='ordinary ASM in both intervals',
+                      evaluation_normalization=None,
+                      training_memory_metric='max CUDA allocated bytes over learning updates')
     (output/'run_config.json').write_text(json.dumps(config,indent=2,ensure_ascii=False,allow_nan=False))
     print(f'Zh={args.zh:g} m ({args.method_zh}), Z1={args.z1:g} m ({args.method_z1}), Z2={args.z2} ({args.method_z2 if args.z2 is not None else "disabled"})',flush=True)
     start=time.perf_counter()
-    initial=evaluate(model,amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2)
-    print('Initial evaluation MSE:',{label:float((value-targets[label]).square().mean()) for label,value in initial.items()},flush=True)
-    evaluation_history=[]
+    evaluation_history = []
+    evaluation_log_seconds = 0.0
+
+    def measure_evaluation(step):
+        nonlocal evaluation_log_seconds
+        start_eval = time.perf_counter()
+        reference = model_from_args(args, reference=True)
+        images = {label: image.cpu() for label, image in
+                  evaluate(reference, amplitude, phase, args.eval_wavefronts, eval_batch_size, args.seed+2).items()}
+        del reference
+        metrics = {label: compute_image_metrics(targets[label], image) for label, image in images.items()}
+        measurement.synchronize()
+        mse = sum(values['mse'] for values in metrics.values())
+        row = dict(
+            step=step, cumulative_training_seconds=measurement.seconds,
+            training_peak_allocated_bytes=measurement.peak,
+            training_peak_allocated_mib=None if measurement.peak is None else measurement.peak / 2**20,
+            evaluation_seconds=time.perf_counter()-start_eval,
+            total_mse=mse, reached_target=measurement.reached(mse),
+        )
+        for label, values in metrics.items():
+            row.update({f'mse_{label}': values['mse'], f'ssim_{label}': values['ssim']})
+        evaluation_history.append(row)
+        log_start = time.perf_counter()
+        _write_csv(output/'evaluation_history.csv', evaluation_history)
+        evaluation_log_seconds += time.perf_counter() - log_start
+        print(f"Evaluation after {step} updates: ASM MSE={mse:.7g}, "
+              f"learning={measurement.seconds:.3f} s, "
+              f"peak allocated={measurement.peak} bytes", flush=True)
+        return images
+
+    initial = (measure_evaluation(0) if measurement is not None else
+               evaluate(model,amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2))
+    if measurement is None:
+        print('Initial evaluation MSE:',{label:float((value-targets[label]).square().mean()) for label,value in initial.items()},flush=True)
     def record_evaluation(step,images):
         evaluation_history.append({'step':step,**{f'mse_{label}':float((value-targets[label]).square().mean()) for label,value in images.items()}})
-    record_evaluation(0,initial)
+    if measurement is None:
+        record_evaluation(0,initial)
+    reconstructed = initial
     history=[]
     for step in range(args.steps):
+        if measurement is not None:
+            if evaluation_history[-1]['reached_target']:
+                break
+            update_start = measurement.start_update()
         optimizer.zero_grad(set_to_none=True)
         if generate_tiles:
             waves = RandomTiledWavefrontReplay(
@@ -285,26 +376,58 @@ def run_inverse(args,project_root,script_file):
         for group, initial_lr in zip(optimizer.param_groups, initial_rates):
             group['lr'] = scheduled_learning_rate(step, initial_lr, args.steps, use_schedule=use_lr_schedule)
         projected_step(optimizer,amplitude,phase,amplitude_max=args.amplitude_max)
+        if measurement is not None:
+            measurement.finish_update(update_start)
         row={'step':step,'train_mse':loss.item(),'amplitude_min':amplitude.detach().min().item(),'amplitude_mean':amplitude.detach().mean().item(),'amplitude_max':amplitude.detach().max().item()}
         for label,value in predicted.items():
             row[f'train_objective_{label}']=screen_mse_terms(value.detach(),targets[label],patches.get(label),scale=scales.get(label,1.0))[0].item()
         for label in sampled:
             row[f'patch_top_{label}'],row[f'patch_left_{label}']=patches[label]
+        if measurement is not None:
+            for label in targets:
+                top, left = patches.get(label, (0, 0))
+                width = args.tile_size if label in patches else args.size
+                rows = min(args.size, top+width) - max(0, top)
+                cols = min(args.size, left+width) - max(0, left)
+                row[f'observed_pixels_{label}'] = rows * cols
+            del loss, predicted, waves, value
         history.append(row)
         if step%args.log_every==0 or step==args.steps-1:
-            print(f'step={step}, objective={loss.item():.8f}, patches={patches}',flush=True)
-        if args.full_eval_interval and (step+1)%args.full_eval_interval==0 and step+1<args.steps:
+            print(f"step={step}, objective={row['train_mse']:.8f}, patches={patches}",flush=True)
+        updates = step + 1
+        if measurement is not None:
+            if updates % args.full_eval_interval == 0 or updates == args.steps or measurement.budget_exhausted:
+                reconstructed = measure_evaluation(updates)
+                if evaluation_history[-1]['reached_target'] or measurement.budget_exhausted:
+                    break
+        elif args.full_eval_interval and updates % args.full_eval_interval == 0 and updates < args.steps:
             images=evaluate(model,amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2)
-            record_evaluation(step+1,images)
-    reconstructed=evaluate(model,amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2)
-    record_evaluation(args.steps,reconstructed)
+            record_evaluation(updates,images)
     full_asm=None
-    if any(method!='asm' for method in (args.method_zh,args.method_z1,*([args.method_z2] if args.z2 is not None else []))):
-        full_asm=evaluate(model_from_args(args,reference=True),amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2)
+    if measurement is None:
+        reconstructed=evaluate(model,amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2)
+        record_evaluation(args.steps,reconstructed)
+        if any(method!='asm' for method in (args.method_zh,args.method_z1,*([args.method_z2] if args.z2 is not None else []))):
+            full_asm=evaluate(model_from_args(args,reference=True),amplitude,phase,args.eval_wavefronts,eval_batch_size,args.seed+2)
     if args.device=='cuda':
         torch.cuda.synchronize()
-    quality=save_inverse_results(output,args,targets,initial,reconstructed,amplitude,phase,history,time.perf_counter()-start,full_asm=full_asm)
+    save_start = time.perf_counter()
+    quality=save_inverse_results(output,args,targets,initial,reconstructed,amplitude,phase,history,save_start-start,full_asm=full_asm)
     _write_csv(output/'evaluation_history.csv',evaluation_history)
+    if measurement is not None:
+        final = evaluation_history[-1]
+        quality['training_measurement'] = dict(
+            **final, target_mse=measurement.target_mse, budget_seconds=measurement.budget,
+            stop_reason=('target' if final['reached_target'] else
+                         'budget' if measurement.budget_exhausted else 'updates'),
+            total_evaluation_seconds=sum(row['evaluation_seconds'] for row in evaluation_history),
+            result_save_seconds=evaluation_log_seconds+time.perf_counter()-save_start,
+            mean_observed_pixels={
+                label: float(np.mean([row[f'observed_pixels_{label}'] for row in history]))
+                if history else None for label in targets
+            },
+        )
+        (output/'quality_metrics.json').write_text(json.dumps(quality,indent=2,allow_nan=False))
     print('Final evaluation MSE:',{label:result['final_evaluation']['mse'] for label,result in quality['screens'].items()},flush=True)
     print(f'Saved: {output}',flush=True)
     return quality

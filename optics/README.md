@@ -21,7 +21,7 @@
 | matched メモリ比較の GPU／SSD 経路 | [coherent_memory_comparison.py](coherent_memory_comparison.py)、[asm_memory_comparison.py](asm_memory_comparison.py)、[cgh_comparison_state.py](cgh_comparison_state.py)。具体的な観測パッチと測定条件は [実行ガイド](../docs/asm_memory_comparison_implementation.md) |
 | インコヒーレントのタイル伝搬と逐次的な勾配蓄積 | [incoherent_tile_propagation.py](incoherent_tile_propagation.py)、[incoherent_streamed.py](incoherent_streamed.py) |
 | 波面の領域単位再生成、ゼロ寄与の除外、Adam 更新 | [region_wavefront_replay.py](region_wavefront_replay.py)、[tile_support.py](tile_support.py)、[incoherent_tilewise_adam.py](incoherent_tilewise_adam.py) |
-| インコヒーレントの共通順モデル・逆設計 | [incoherent.py](incoherent.py) の `make_incoherent_model`、`incoherent_mse_backward`、`evaluate`。[incoherent_experiment.py](incoherent_experiment.py) に共通の引数と実行処理 |
+| インコヒーレントの共通順モデル・逆設計 | [incoherent.py](incoherent.py) の `make_incoherent_model`、`incoherent_mse_backward`、`evaluate`。[incoherent_experiment.py](incoherent_experiment.py) に共通の引数と実行処理。`--measure-training` で学習区間の時間・GPUメモリと通常 ASM 全面評価を記録 |
 | タイル長・FFT サイズ・マスク条件の比較 | [tile_grid_propagation.py](tile_grid_propagation.py)、[propagation_metrics.py](propagation_metrics.py)、[spectral_diagnostics.py](spectral_diagnostics.py)、[bandlimited_asm.py](bandlimited_asm.py)、[compact_shifted_asm.py](compact_shifted_asm.py) |
 
 ## ホログラム面の間引き

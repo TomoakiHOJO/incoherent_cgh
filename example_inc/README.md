@@ -185,7 +185,21 @@ random_partialではさらに `(N+P-1)^2/N^2` を掛けます。これは従来�
 パッチ原点の生成器は基本seed+3（既定45）で、照明波面の生成器と分離しています。
 各反復内では全M波面と2回の伝播で同じパッチを使います。
 非サンプリングのスクリーンは、同じ反復でも全面の損失を使います。
-評価時はサンプリング設定のスクリーンも全面をタイルshifted ASMで再生します。
+既定の評価はサンプリング設定のスクリーンも全面をタイル shifted ASM で再生します。
+
+### 共通の全面評価による到達時間とメモリの計測
+
+C方式の逆設計は `--method-zh shifted --method-z1 sampled_shifted --patch-sampling random_partial`、
+通常 ASM による逆設計は `--method-zh asm --method-z1 asm` で指定します。
+計測には `--measure-training --full-eval-interval 15` のように、正の評価間隔を指定します。
+初期状態と各評価点で両区間を通常 ASM に切り替え、独立した評価波面で全面再生します。
+再生強度の正規化は行わず、`evaluation_history.csv` に MSE、SSIM、累積学習時間、
+学習更新中に記録した CUDA allocated のピークを保存します。評価と保存は学習時間から除外します。
+`loss_history.csv` の `observed_pixels_Z1` は更新ごとに実際に損失に使った画素数です。
+
+`--target-mse` は到達判定のしきい値（2面の場合は画面別 MSE の和）です。
+`--max-training-seconds` に達した更新で打ち切って評価します。
+上限を超えた評価点は到達に数えません。`--steps` も更新数の上限として有効です。
 
 ## 保存と読み直し
 

@@ -1,6 +1,7 @@
 """2段伝播の数値勾配、インコヒーレント平均、振幅射影を検証する。"""
 
 import contextlib
+import csv
 import io
 import json
 import tempfile
@@ -9,11 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import matplotlib
+import numpy as np
 import torch
 
 matplotlib.use("Agg")
 
-from example_inc import inverse_asm
+from example_inc import inverse_asm, inverse_sampled_shifted_asm
 from optics.incoherent import (
     IncoherentTwoHologram,
     evaluate,
@@ -51,6 +53,48 @@ class IncoherentInverseASMTest(unittest.TestCase):
                 config = json.loads((Path(output) / "run_config.json").read_text())
                 self.assertEqual(config["lr_schedule"], schedule)
                 self.assertEqual((config["lr_amplitude"], config["lr_phase"]), expected[0])
+
+    def test_measured_partial_patch_runs_preserve_updates_and_use_reference_asm(self):
+        with tempfile.TemporaryDirectory() as output:
+            root = Path(output)
+            common = [
+                "--size", "16", "--tile-size", "8", "--steps", "3",
+                "--train-wavefronts", "2", "--eval-wavefronts", "3",
+                "--eval-batch-size", "2", "--full-eval-interval", "1",
+                "--method-zh", "shifted", "--gradient-mode", "speed", "--device", "cpu",
+                "--mask-delta-pixels", "2",
+            ]
+            baseline = root / "baseline"
+            measured = root / "measured"
+            with contextlib.redirect_stdout(io.StringIO()):
+                standard = inverse_sampled_shifted_asm.main([*common, "--output-dir", str(baseline)])
+                timed = inverse_sampled_shifted_asm.main([
+                    *common, "--output-dir", str(measured), "--measure-training",
+                ])
+
+            for name in ("amplitude_hologram.npy", "phase_hologram.npy"):
+                np.testing.assert_array_equal(np.load(baseline / name), np.load(measured / name))
+            expected = standard["screens"]["Z1"]["full_asm_evaluation"]["metrics_vs_target"]
+            np.testing.assert_array_equal(
+                np.load(baseline / "full_asm_reconstructed.npy"), np.load(measured / "reconstructed.npy"),
+            )
+            self.assertEqual(timed["training_measurement"]["stop_reason"], "updates")
+            self.assertEqual(timed["training_measurement"]["mse_Z1"], expected["mse"])
+            self.assertEqual(timed["training_measurement"]["ssim_Z1"], expected["ssim"])
+            with (measured / "evaluation_history.csv").open(newline="") as stream:
+                evaluations = list(csv.DictReader(stream))
+            self.assertEqual([int(row["step"]) for row in evaluations], [0, 1, 2, 3])
+            elapsed = [float(row["cumulative_training_seconds"]) for row in evaluations]
+            self.assertEqual(elapsed[0], 0.0)
+            self.assertTrue(all(before < after for before, after in zip(elapsed, elapsed[1:])))
+            with (measured / "loss_history.csv").open(newline="") as stream:
+                for row in csv.DictReader(stream):
+                    top, left = (int(row[key]) for key in ("patch_top_Z1", "patch_left_Z1"))
+                    expected_pixels = sum(
+                        0 <= y < 16 and 0 <= x < 16
+                        for y in range(top, top + 8) for x in range(left, left + 8)
+                    )
+                    self.assertEqual(int(row["observed_pixels_Z1"]), expected_pixels)
 
     def test_opposite_wavefronts_do_not_cancel_intensities(self):
         # w と -w は複素振幅平均なら0になるが、強度平均は a^2。
