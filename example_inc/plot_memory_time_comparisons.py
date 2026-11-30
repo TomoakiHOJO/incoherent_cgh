@@ -1,4 +1,4 @@
-"""Eight standalone memory/time charts from matched coherent/incoherent runs."""
+"""Standalone memory/time charts from matched coherent/incoherent runs."""
 import argparse
 import csv
 import hashlib
@@ -54,7 +54,9 @@ def summarize(cases, scope):
                    representative_iteration=representative["iteration"],
                    patch_origin=str(representative["origin"]),
                    common_logical_bytes=case["common_logical_bytes"],
-                   wavefronts=c["wavefronts"], random_region=c["region"] if scope=="incoherent" else "N/A")
+                   wavefronts=c["wavefronts"],
+                   random_region=case.get("execution_layout", {}).get("random_generation_region", c.get("region"))
+                   if scope=="incoherent" else "N/A")
         output[(c["size"], case["method"])] = row
     if set(output) != {(n, method) for n in NS for method in METHODS}:
         raise ValueError("All nine method/size cases are required per illumination")
@@ -140,6 +142,8 @@ def draw(data, scope, methods, method_labels, kind, title):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input",type=Path)
+    parser.add_argument("--scope", choices=("both", "coherent", "incoherent"), default="both",
+                        help="Read only the selected illumination's comparison.json")
     args=parser.parse_args()
     family="Noto Sans CJK JP"
     try:
@@ -151,25 +155,30 @@ def main():
                 family=font_manager.FontProperties(fname=str(path)).get_name()
                 break
         else:
-            raise RuntimeError("Install a Japanese font or expose the Windows Yu Gothic font")
+            family="Hiragino Sans"
+            try:
+                font_manager.findfont(family,fallback_to_default=False)
+            except ValueError as error:
+                raise RuntimeError("Install a Japanese font or expose the Windows Yu Gothic font") from error
     plt.rcParams.update({"font.family":family,"text.color":"black",
                          "axes.labelcolor":"black","axes.titlecolor":"black",
                          "xtick.color":"black","ytick.color":"black","pdf.fonttype":42})
-    cases={scope:json.loads((args.input/scope/"comparison.json").read_text())
-           for scope in ("coherent","incoherent")}
+    scopes=("coherent","incoherent") if args.scope=="both" else (args.scope,)
+    cases={scope:json.loads((args.input/scope/"comparison.json").read_text()) for scope in scopes}
     data={scope:summarize(values,scope) for scope,values in cases.items()}
     output=args.input/"graphs"
     output.mkdir(exist_ok=False)
     settings=[
         ("01_coherent_gpu_memory","coherent",("asm_gpu","shifted_gpu"),("通常ASM","C方式"),"memory","コヒーレント｜GPU保持：通常ASMとC方式"),
         ("02_coherent_gpu_time","coherent",("asm_gpu","shifted_gpu"),("通常ASM","C方式"),"time","コヒーレント｜GPU保持：1更新の計算時間"),
-        ("03_incoherent_gpu_memory","incoherent",("asm_gpu","shifted_gpu"),("ASM→ASM","全面タイル→C"),"memory","インコヒーレント｜GPU保持：メモリ比較"),
-        ("04_incoherent_gpu_time","incoherent",("asm_gpu","shifted_gpu"),("ASM→ASM","全面タイル→C"),"time","インコヒーレント｜GPU保持：1更新の計算時間"),
+        ("03_incoherent_gpu_memory","incoherent",("asm_gpu","shifted_gpu"),("ASM→ASM","全面タイル→A"),"memory","インコヒーレント｜GPU保持：メモリ比較"),
+        ("04_incoherent_gpu_time","incoherent",("asm_gpu","shifted_gpu"),("ASM→ASM","全面タイル→A"),"time","インコヒーレント｜GPU保持：1更新の計算時間"),
         ("05_coherent_storage_memory","coherent",("shifted_gpu","shifted_ssd"),("GPU保持","SSD保持"),"memory","コヒーレント｜C方式：GPU保持とSSD保持"),
         ("06_coherent_storage_time","coherent",("shifted_gpu","shifted_ssd"),("GPU保持","SSD保持"),"time","コヒーレント｜C方式：保持先による計算時間"),
-        ("07_incoherent_storage_memory","incoherent",("shifted_gpu","shifted_ssd"),("GPU保持","SSD保持"),"memory","インコヒーレント｜全面タイル→C：保持先とメモリ"),
-        ("08_incoherent_storage_time","incoherent",("shifted_gpu","shifted_ssd"),("GPU保持","SSD保持"),"time","インコヒーレント｜全面タイル→C：保持先と計算時間"),
+        ("07_incoherent_storage_memory","incoherent",("shifted_gpu","shifted_ssd"),("GPU保持","SSD保持"),"memory","インコヒーレント｜全面タイル→A：保持先とメモリ"),
+        ("08_incoherent_storage_time","incoherent",("shifted_gpu","shifted_ssd"),("GPU保持","SSD保持"),"time","インコヒーレント｜全面タイル→A：保持先と計算時間"),
     ]
+    settings=[setting for setting in settings if setting[1] in data]
     with PdfPages(output/"memory_time_comparisons.pdf") as pdf:
         for name,scope,methods,labels,kind,title in settings:
             fig=draw(data[scope],scope,methods,labels,kind,title)
@@ -195,7 +204,7 @@ def main():
         coherent_common="5*N*N*4 + 4 scalar float32 values; SSD GPU common=0",
         incoherent_common="9*N*N*4; SSD GPU common=0",
         plot_source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest()),indent=2)+"\n")
-    print(f"Saved eight PNGs, eight SVGs and one eight-page PDF: {output}")
+    print(f"Saved {len(settings)} PNGs, SVGs and PDF pages: {output}")
 
 
 if __name__=="__main__":

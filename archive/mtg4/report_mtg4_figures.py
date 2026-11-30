@@ -131,7 +131,8 @@ def performance_rows(results,source):
             total_s=chosen['total_ms']/1000,min_s=min(r['total_ms'] for r in iters)/1000,max_s=max(r['total_ms'] for r in iters)/1000,
             representative_iteration=chosen['iteration'],origin=str(chosen['origin']),common_mib=9*n*n*4/2**20,
             other_mib=(peak-9*n*n*4)/2**20,peak_mib=peak/2**20,reserved_mib=reserved/2**20,
-            random_region=cfg['region'],measured_updates=3,warmup_updates=1,fft_workspace_bytes=str(result['fft_workspace_bytes']))
+            random_region=result.get('execution_layout',{}).get('random_generation_region',cfg.get('region')),
+            measured_updates=3,warmup_updates=1,fft_workspace_bytes=str(result['fft_workspace_bytes']))
         assert abs(row['total_s']-sum(row[k] for k in ['forward_s','backward_s','adam_s']))<1e-8
         rows.append(row)
         for it in iters:
@@ -139,7 +140,7 @@ def performance_rows(results,source):
     return sorted(rows,key=lambda r:(r['n'],r['method'])),stages
 
 
-def performance_figure(dest,rows,t,source_label,*,language='ja'):
+def performance_figure(dest,rows,t,source_label,*,language='ja',gpu='RTX 3070 Ti'):
     english=language=='en'
     if language not in ('ja','en'):raise ValueError('Use ja or en')
     fig,(ax,mem)=plt.subplots(1,2,figsize=(14,6.4))
@@ -169,7 +170,9 @@ def performance_figure(dest,rows,t,source_label,*,language='ja'):
     ax.set_title('Time per update' if english else '1更新あたりの計算時間');ax.set_ylabel('Time (s)' if english else '時間（秒）')
     mem.set_title('Peak GPU memory' if english else 'ピークGPUメモリ');mem.set_ylabel('Memory (MiB)' if english else 'メモリ（MiB）')
     fig.suptitle(f'Incoherent illumination | GPU-resident | T = {t}' if english else f'インコヒーレント光・GPU保持：T={t}固定',fontsize=19,y=.98)
-    fig.text(.5,.91,'30 wavefronts/update | Zh = 3 cm | Z1 = 5 cm | RTX 3070 Ti | Same aligned output patch for both methods' if english else '30波面／更新、Zh=3 cm、Z1=5 cm、RTX 3070 Ti。通常ASMも同じ格子整列パッチで損失を計算。',ha='center',fontsize=11)
+    subtitle = (f'30 wavefronts/update | Zh = 3 cm | Z1 = 5 cm | {gpu} | Same aligned output patch for both methods'
+                if english else f'30波面／更新、Zh=3 cm、Z1=5 cm、{gpu}。通常ASMも同じ格子整列パッチで損失を計算。')
+    fig.text(.5,.91,subtitle,ha='center',fontsize=11)
     fig.text(.5,.055,'Time: median-total update; error bars: min-max of 3 updates. Memory: maximum allocated over 3 updates.' if english else '時間：総時間が中央値の実更新を積み上げ、誤差線は3更新の最小〜最大。メモリ：3更新中の最大allocated。',ha='center',fontsize=10)
     fig.text(.5,.02,source_label+('  Common state: 9 N² float32 arrays; 1 MiB = 2^20 bytes.' if english else '　共通状態=N² float32×9、1 MiB=2^20 bytes。'),ha='center',fontsize=10)
     fig.subplots_adjust(left=.075,right=.98,top=.82,bottom=.23,wspace=.23)
@@ -177,6 +180,41 @@ def performance_figure(dest,rows,t,source_label,*,language='ja'):
         import re
         assert not any(re.search(r'[\u3040-\u30ff\u3400-\u9fff]',x.get_text()) for x in fig.findobj(plt.matplotlib.text.Text))
     figure(fig,dest/f"performance_T{t}_time_memory{'_en' if english else ''}")
+
+
+def performance_only(run_dir):
+    results = [case for case in read(run_dir/'comparison.json')
+               if case['method'] in ('asm_gpu', 'shifted_gpu')]
+    if any(case.get('status') != 'completed' for case in results):
+        raise ValueError('Performance plots require completed GPU measurements')
+    sizes = {case['config']['size'] for case in results}
+    tiles = {case['config']['tile'] for case in results}
+    pairs = {(case['config']['size'], case['method']) for case in results}
+    if len(sizes) != 3 or len(tiles) != 1 or len(results) != 6 or len(pairs) != 6:
+        raise ValueError('Use one T and three N values, each with both GPU methods')
+    t = tiles.pop()
+    if any(case['metadata']['warmups'] != 1 or any(row['origin'] is None for row in case['iterations'])
+           for case in results):
+        raise ValueError('Use one warmup and aligned patch observations')
+    gpus = {case['metadata']['gpu'] for case in results}
+    if len(gpus) != 1:
+        raise ValueError('Use one GPU model for all measurements')
+    for n in sizes:
+        origins = [[row['origin'] for row in case['iterations']]
+                   for case in results if case['config']['size'] == n]
+        if origins[0] != origins[1]:
+            raise ValueError(f'GPU methods must use the same patch sequence for N={n}')
+    rows, stages = performance_rows(results, run_dir.name)
+    if all(row['random_region'] == (row['n'] if row['method'] == 'asm_gpu' else t) for row in rows):
+        label = '学習波面の生成単位：通常ASMはN×N、shifted ASMはT×T。'
+    else:
+        label = '学習波面の生成単位は集計CSVに記録。'
+    output = run_dir/'performance_figures'
+    output.mkdir()
+    performance_figure(output, rows, t, label, gpu=gpus.pop())
+    csvsave(output/'performance_summary.csv', rows)
+    csvsave(output/'performance_stages.csv', stages)
+    print(f'Saved performance figures: {output}')
 
 
 def reports(dest):
@@ -250,7 +288,13 @@ def reports(dest):
     print('REPORT_COMPLETE',json.dumps(runs),flush=True)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('output',type=Path);p.add_argument('--masks-only',action='store_true');args=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('output',type=Path)
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--masks-only',action='store_true')
+    mode.add_argument('--performance-only',action='store_true',
+                      help='Render time/memory from comparison.json in the given run directory')
+    args=p.parse_args()
     torch.set_num_threads(2);dest=args.output.resolve()/'deliverables'
-    if args.masks_only:masks(dest)
+    if args.performance_only:performance_only(args.output.resolve())
+    elif args.masks_only:masks(dest)
     else:reports(dest)

@@ -35,6 +35,31 @@ log振幅・その勾配・Adam一次/二次状態の4スカラー。振幅はex
 `--observation full`では全画面MSE（1/N²）になる。この2条件の結果は混ぜない。
 全画面shiftedでは出力タイルを順に処理し、逆伝播時に平均強度と残差も再生成する。
 
+## 第4回MTGと同じ時間・メモリ図を作る
+
+GPU保持の通常ASMとshifted ASMを計測し、各条件の時間とピークメモリを横並びにする。
+`--region` は省略すると、今回の既定値（通常ASMはN×N、shifted ASMはT×T）で計測する。
+
+```bash
+RUN=outputs_inc/matched_native_rng
+
+.venv/bin/python example_inc/benchmark_matched_asm_memory.py "$RUN/t64" \
+  --case 128 64 --case 256 64 --case 512 64 \
+  --method asm_gpu --method shifted_gpu --observation patch \
+  --wavefronts 30 --warmups 1 --updates 3
+.venv/bin/python archive/mtg4/report_mtg4_figures.py "$RUN/t64" --performance-only
+
+.venv/bin/python example_inc/benchmark_matched_asm_memory.py "$RUN/t512" \
+  --case 1024 512 --case 2048 512 --case 4096 512 \
+  --method asm_gpu --method shifted_gpu --observation patch \
+  --wavefronts 30 --warmups 1 --updates 3
+.venv/bin/python archive/mtg4/report_mtg4_figures.py "$RUN/t512" --performance-only
+```
+
+各計測フォルダの `performance_figures/` にPNG・SVG・PDFと集計CSVが入る。時間は3更新の総時間の中央値に当たる実更新を内訳表示し、誤差線は最小〜最大。GPUメモリは3更新中の最大allocated。
+
+SSDとの比較も含むT=512の独立4図が必要な場合は、3方式を `"$RUN/incoherent"` に計測し、`.venv/bin/python example_inc/plot_memory_time_comparisons.py "$RUN" --scope incoherent` で作図する。
+
 ## 共通の計算と保存先
 
 - 光学条件: 波長633 nm、ピッチ10 µm、Zh=30 mm、Z1=50 mm、パディング各軸2倍。
