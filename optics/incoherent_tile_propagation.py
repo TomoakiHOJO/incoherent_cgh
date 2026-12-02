@@ -9,6 +9,7 @@ from optics._tile_adjoint_fft import (
 )
 from optics.shifted_asm import ShiftedASMBaseTransfer, shifted_asm_transfer_function
 from optics.shifted_asm_patch import ShiftedASMPatchPropagator, _validate_geometry
+from optics.tile_support import supported_inputs
 
 
 class _SequentialTilePropagation(torch.autograd.Function):
@@ -29,9 +30,11 @@ class _SequentialTilePropagation(torch.autograd.Function):
 class IncoherentTilePropagation(ShiftedASMPatchPropagator):
     """One output patch or a complete grid, with identical transfers in both modes."""
 
-    def __init__(self, *, execution_mode, transfer_phase_dtype=torch.float64, cache_transfer=False, **options):
+    def __init__(self, *, execution_mode, transfer_phase_dtype=torch.float64,
+                 cache_transfer=False, skip_zero=False, **options):
         super().__init__(patch_size=options["tile_size"], allow_partial=True,  **options)
         self.execution_mode = execution_mode
+        self.skip_zero = skip_zero
         self.base = (ShiftedASMBaseTransfer(mask_dtype=torch.float32, phase_dtype=transfer_phase_dtype)
                      if self.bandlimit else None)
         self.fft = TileAdjointFFT() if execution_mode == "memory" else None
@@ -50,6 +53,16 @@ class IncoherentTilePropagation(ShiftedASMPatchPropagator):
         top, left = origin
         n = self.tile_size
         return slice(top, top+n), slice(left, left+n)
+
+    def input_tiles(self, output_origin):
+        if self.skip_zero:
+            return supported_inputs(self, output_origin)
+        return zip(self.origins, self.windows)
+
+    def _patch_input_origins(self, origin):
+        if self.skip_zero:
+            return tuple(tile for tile, _ in self.input_tiles(origin))
+        return self.origins
 
     def _transfer(self, shift, value):
         top, left = shift
@@ -135,7 +148,7 @@ class IncoherentTilePropagation(ShiftedASMPatchPropagator):
         for output_origin in output_origins:
             output_window = self._window(output_origin) if origin is None else (...,)
             output = value[output_window] if adjoint else result[output_window]
-            for input_origin, input_window in zip(self.origins, self.windows):
+            for input_origin, input_window in self.input_tiles(output_origin):
                 if adjoint:
                     result[input_window].add_(self.tile_pair(output, input_origin, output_origin, adjoint=True))
                 else:
@@ -153,16 +166,36 @@ class IncoherentTilePropagation(ShiftedASMPatchPropagator):
         padded[..., *self.crop] = tiles
         spectra = torch.fft.fft2(padded)
         outputs = []
+        axis = self.field_size // n
         for top, left in self.origins:
+            input_origins = self._patch_input_origins((top, left))
             transfers = []
-            for input_top, input_left in self.origins:
+            for input_top, input_left in input_origins:
                 shift = top - input_top, left - input_left
                 if shift not in self._shift_cache:
                     self._shift_cache[shift] = self._transfer(shift, fields)
                 transfers.append(self._shift_cache[shift])
-            propagated = torch.fft.ifft2(spectra * torch.stack(transfers))
-            outputs.append(propagated[..., *self.crop].sum(dim=-3))
-        axis = self.field_size // n
+            if len(input_origins) == len(self.origins):
+                propagated = torch.fft.ifft2(spectra * torch.stack(transfers))
+                outputs.append(propagated[..., *self.crop].sum(dim=-3))
+                continue
+
+            # The support bound selects a rectangle of the row-major lattice.
+            first_row, first_col = input_origins[0]
+            last_row, last_col = input_origins[-1]
+            rows = slice(first_row // n, last_row // n + 1)
+            cols = slice(first_col // n, last_col // n + 1)
+            grid = spectra.unflatten(-3, (axis, axis))
+            selected = grid[..., rows, cols, :, :]
+            propagated = torch.fft.ifft2(selected.flatten(-4, -3) * torch.stack(transfers))
+            # Restore the original reduction shape and strides: the sum
+            # kernel can change rounding even for identical cropped values.
+            # Only cropped pixels are written; skipped lanes never enter FFT.
+            crops = torch.empty_strided((*grid.shape[:-2], n, n), grid.stride(),
+                                        dtype=fields.dtype, device=fields.device).zero_()
+            crops[..., rows, cols, :, :] = propagated[..., *self.crop].unflatten(-3, selected.shape[-4:-2])
+            outputs.append(crops.flatten(-4, -3).sum(dim=-3))
+            del crops, propagated
         return (torch.stack(outputs, dim=-3).unflatten(-3, (axis, axis))
                 .transpose(-3, -2).flatten(-4, -3).flatten(-2))
 

@@ -91,10 +91,12 @@ def make_incoherent_model(size, wavelength, pitch, zh, z1, z2=None, *,
                           tile_size=64, pad_factor=2, bandlimit=True,
                           mask_type='soft', boundary_weight=0.5,
                           mask_delta_pixels=16.0, nyquist_average=True,
-                          execution_mode='legacy'):
+                          execution_mode='legacy', skip_zero=False):
     """区間ごとの伝播法を選ぶ。sampled_shiftedの評価は全体伝播。"""
     if execution_mode not in ('legacy', 'memory', 'speed'):
         raise ValueError('Unknown incoherent execution mode')
+    if skip_zero and execution_mode == 'legacy':
+        raise ValueError('skip_zero requires memory or speed execution mode')
     if method_zh not in ('asm', 'shifted'):
         raise ValueError('Zh method must be asm or shifted')
     cfg = SimpleNamespace(nx=size, ny=size, lambdas=wavelength)
@@ -110,7 +112,8 @@ def make_incoherent_model(size, wavelength, pitch, zh, z1, z2=None, *,
                     MemoryEfficientAngularSpectrum(cfg, distance, pitch, pitch, pad_factor))
             return AngularSpectrum(cfg, distance, pitch, pitch, pad_factor)
         if execution_mode != 'legacy':
-            return IncoherentTilePropagation(execution_mode=execution_mode, z=distance, **options)
+            return IncoherentTilePropagation(execution_mode=execution_mode, skip_zero=skip_zero,
+                                             z=distance, **options)
         return _WavefrontBatchPropagation(TiledShiftedAngularSpectrum(z=distance, **options))
 
     screens = {}

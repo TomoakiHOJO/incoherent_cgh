@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 import torch
 
@@ -102,3 +104,92 @@ def test_tile_seed_replay_matches_materialized_wavefronts(device):
     for actual, expected in zip(*results):
         torch.testing.assert_close(actual, expected, rtol=2e-6, atol=1e-8)
     torch.testing.assert_close(generator.get_state(), state, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="CUDA unavailable"))])
+@pytest.mark.parametrize("mode", ["memory", "speed"])
+@pytest.mark.parametrize("observation", ["full", "partial"])
+def test_skip_zero_preserves_incoherent_adam_updates(device, mode, observation, monkeypatch):
+    n, tile, count = 24, 6, 2
+    generator = torch.Generator().manual_seed(21)
+    amplitude = (.6 + torch.rand(n, n, generator=generator)).to(device)
+    phase = (.5 + 4 * torch.rand(n, n, generator=generator)).to(device)
+    targets = {"Z1": torch.rand(n, n, generator=generator).to(device)}
+    scales = {"Z1": ((n + tile - 1) / n)**2} if observation == "partial" else {}
+    positions = [(-3, 2), (21, 22), (7, 8)]
+    results, calls, states = [], [], []
+    for skip in (False, True):
+        model = make_incoherent_model(
+            n, 633e-9, 10e-6, .00001, .00002, method_zh="shifted",
+            method_z1="sampled_shifted" if observation == "partial" else "shifted",
+            tile_size=tile, mask_delta_pixels=1.5, execution_mode=mode, skip_zero=skip,
+        ).to(device)
+        stages = (model.ph, model.screens["Z1"].full)
+        transfers = [Mock(wraps=stage.base.transfer) for stage in stages]
+        for stage, transfer in zip(stages, transfers):
+            monkeypatch.setattr(stage.base, "transfer", transfer)
+        a = amplitude.clone().requires_grad_()
+        phi = phase.clone().requires_grad_()
+        adam = torch.optim.Adam([a, phi], lr=.05, fused=device == "cuda")
+        illuminations = torch.Generator().manual_seed(43)
+        steps = []
+        for origin in positions:
+            patches = {"Z1": origin} if observation == "partial" else {}
+            adam.zero_grad(set_to_none=True)
+            if mode == "memory":
+                if patches:
+                    waves = RandomTiledWavefrontReplay(count, n, illuminations, tile_size=tile)
+                else:
+                    waves = RandomWavefrontReplay(count, n, illuminations)
+                loss, prediction = incoherent_mse_backward(
+                    model, a, phi, targets, waves, patches=patches, loss_scales=scales,
+                )
+            else:
+                waves = random_wavefronts(count, n, illuminations, device)
+                prediction = model(a, phi, waves, patches=patches)
+                loss, _ = screen_mse_terms(prediction["Z1"], targets["Z1"],
+                                           patches.get("Z1"), scale=scales.get("Z1", 1.0))
+                loss.backward()
+            projected_step(adam, a, phi)
+            values = [prediction["Z1"], loss, a.grad, phi.grad, a, phi]
+            for param in (a, phi):
+                values.extend(adam.state[param][name] for name in ("step", "exp_avg", "exp_avg_sq"))
+            steps.append([value.detach().clone() for value in values])
+        results.append(steps)
+        calls.append([transfer.call_count for transfer in transfers])
+        states.append(illuminations.get_state())
+    metric_names = (
+        "intensity", "loss", "amplitude gradient", "phase gradient", "amplitude", "phase",
+        "amplitude step", "amplitude first moment", "amplitude second moment",
+        "phase step", "phase first moment", "phase second moment",
+    )
+    for update, (left, right) in enumerate(zip(*results), start=1):
+        for name, unpruned, pruned in zip(metric_names, left, right):
+            torch.testing.assert_close(
+                pruned, unpruned, atol=3e-6, rtol=5e-5,
+                msg=lambda difference: f"Update {update}, {name}: {difference}",
+            )
+    torch.testing.assert_close(*states, rtol=0, atol=0)
+    assert all(0 < pruned < unpruned for unpruned, pruned in zip(*calls))
+
+
+@pytest.mark.parametrize("mode", ["memory", "speed"])
+def test_skip_zero_all_pairs_in_partial_patch_returns_zero_and_zero_gradient(mode):
+    options = dict(
+        size=32, wavelength=633e-9, pitch=1e-5, zh=.00001, z1=.00002,
+        method_z1="sampled_shifted", tile_size=16, pad_factor=1,
+        mask_delta_pixels=1.0, execution_mode=mode,
+    )
+    fields = random_wavefronts(2, 32, torch.Generator().manual_seed(43), "cpu")
+    for skip in (False, True):
+        model = make_incoherent_model(**options, skip_zero=skip)
+        patch = model.screens["Z1"].patch
+        if skip:
+            assert list(patch.input_tiles((-15, -15))) == []
+        waves = fields.clone().requires_grad_()
+        field = patch(waves, -15, -15)
+        assert field.shape == (2, 16, 16)
+        assert torch.count_nonzero(field).item() == 0
+        field.real.sum().backward()
+        assert torch.count_nonzero(waves.grad).item() == 0

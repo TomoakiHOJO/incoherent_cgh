@@ -37,7 +37,7 @@ class StreamedIncoherentPatches:
     def _inputs(self, propagator, output_origin):
         if self._input_tiles is not None:
             return self._input_tiles(propagator, output_origin)
-        return zip(propagator.origins, propagator.windows)
+        return propagator.input_tiles(output_origin)
 
     def _phase_input(self, amplitude, wave, phase_origin):
         field = amplitude.new_zeros(self.shape, dtype=torch.promote_types(wave.dtype, amplitude.dtype))

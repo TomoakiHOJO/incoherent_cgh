@@ -61,6 +61,8 @@ def add_inverse_arguments(parser, project_root):
     parser.add_argument('--train-batch-size', type=int, default=1)
     parser.add_argument('--eval-batch-size', type=int, default=10)
     parser.add_argument('--gradient-mode', choices=('direct','recompute','memory','speed'), default='direct')
+    parser.add_argument('--skip-zero', action=argparse.BooleanOptionalAction, default=False,
+                        help='In speed/memory mode, skip shifted tile pairs with provably zero transfer')
     parser.add_argument('--wavefront-generation', choices=('auto', 'full', 'tile'), default='auto',
                         help='auto uses tile seeds with memory + shifted Zh + sampled screens')
     parser.add_argument('--full-eval-interval', type=int, default=0)
@@ -115,6 +117,8 @@ def validate_inverse_arguments(parser, args):
         parser.error('--measure-training requires a positive --full-eval-interval')
     if not 0 < args.initial_amplitude <= args.amplitude_max:
         parser.error('--initial-amplitude must be positive and <= --amplitude-max')
+    if getattr(args, 'skip_zero', False) and args.gradient_mode not in ('memory', 'speed'):
+        parser.error('--skip-zero requires --gradient-mode memory or speed')
     methods=[args.method_zh,args.method_z1]+([args.method_z2] if args.z2 is not None else [])
     if any(method != 'asm' for method in methods):
         if args.size % args.tile_size:
@@ -136,7 +140,7 @@ def model_from_args(args, *, reference=False):
         tile_size=args.tile_size,pad_factor=args.reference_pad_factor if reference else args.pad_factor,
         bandlimit=args.bandlimit,mask_type=args.mask_type,boundary_weight=args.boundary_weight,
         mask_delta_pixels=args.mask_delta_pixels,nyquist_average=args.nyquist_average,
-        execution_mode=execution_mode).to(args.device)
+        execution_mode=execution_mode, skip_zero=not reference and getattr(args, 'skip_zero', False)).to(args.device)
 
 
 

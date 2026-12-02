@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import product
+
 import torch
 from torch import nn
 
@@ -169,8 +171,14 @@ class ShiftedASMPatchPropagator(nn.Module):
         self._cached_transfers = self._cached_transfers.new_empty(0)
         self._cache_key = None
 
-    def _transfers(self, field, patch_top, patch_left, base_transfer=None):
-        key = (patch_top, patch_left, field.device, field.dtype,
+    def _patch_input_origins(self, origin):
+        axis = range(0, self.field_size, self.tile_size)
+        return tuple(product(axis, repeat=2))
+
+    def _transfers(self, field, patch_top, patch_left, base_transfer=None, *, input_origins=None):
+        if input_origins is None:
+            input_origins = self._patch_input_origins((patch_top, patch_left))
+        key = (patch_top, patch_left, input_origins, field.device, field.dtype,
                self.field_size, self.tile_size, self.patch_size, self.wavelength,
                self.z, self.pitch, self.pad_factor, self.bandlimit, self.mask_type,
                self.boundary_weight, self.mask_delta_pixels, self.nyquist_average, base_transfer)
@@ -181,7 +189,6 @@ class ShiftedASMPatchPropagator(nn.Module):
             self.clear_cache()
             tile_size = self.tile_size
             fft_size = self.pad_factor * tile_size
-            tile_count = (self.field_size // tile_size) ** 2
             if base_transfer is None:
                 build_transfer = shifted_asm_transfer_function
                 bandlimit_option = {"bandlimit": self.bandlimit}
@@ -192,22 +199,19 @@ class ShiftedASMPatchPropagator(nn.Module):
                 bandlimit_option = {}
             # A cache built during inference must also be safe for later backward.
             with torch.inference_mode(False), torch.no_grad():
-                transfers = field.new_empty((tile_count, fft_size, fft_size))
-                index = 0
-                for top in range(0, self.field_size, tile_size):
-                    for left in range(0, self.field_size, tile_size):
-                        transfers[index].copy_(build_transfer(
-                            fft_size, wavelength=self.wavelength, z=self.z,
-                            pitch=self.pitch,
-                            shift_x=(patch_top - top) * self.pitch,
-                            shift_y=(patch_left - left) * self.pitch,
-                            dtype=field.dtype, device=field.device,
-                            **bandlimit_option, mask_type=self.mask_type,
-                            boundary_weight=self.boundary_weight,
-                            mask_delta_pixels=self.mask_delta_pixels,
-                            nyquist_average=self.nyquist_average,
-                        ))
-                        index += 1
+                transfers = field.new_empty((len(input_origins), fft_size, fft_size))
+                for index, (top, left) in enumerate(input_origins):
+                    transfers[index].copy_(build_transfer(
+                        fft_size, wavelength=self.wavelength, z=self.z,
+                        pitch=self.pitch,
+                        shift_x=(patch_top - top) * self.pitch,
+                        shift_y=(patch_left - left) * self.pitch,
+                        dtype=field.dtype, device=field.device,
+                        **bandlimit_option, mask_type=self.mask_type,
+                        boundary_weight=self.boundary_weight,
+                        mask_delta_pixels=self.mask_delta_pixels,
+                        nyquist_average=self.nyquist_average,
+                    ))
                 self._cached_transfers = transfers
             self._cache_key = key
         return self._cached_transfers
@@ -230,20 +234,22 @@ class ShiftedASMPatchPropagator(nn.Module):
             raise TypeError("field must be complex")
         _validate_geometry(self.field_size, self.tile_size, self.patch_size,
                            patch_top, patch_left, allow_partial=self.allow_partial)
-        transfers = self._transfers(field, patch_top, patch_left, base_transfer)
         n = self.tile_size
+        input_origins = self._patch_input_origins((patch_top, patch_left))
+        if not input_origins:
+            # Keep a differentiable zero patch when every transfer vanishes.
+            return field[..., :n, :n].clone().zero_()
+        transfers = self._transfers(field, patch_top, patch_left, base_transfer,
+                                    input_origins=input_origins)
         m = self.pad_factor * n
         offset = (m - n) // 2
         result = None
-        index = 0
         # Retain the original coherent summation order across input tiles.
         # FFTs batch all leading wavefront dimensions, sharing the same H.
-        for top in range(0, self.field_size, n):
-            for left in range(0, self.field_size, n):
-                padded = field.new_zeros((*field.shape[:-2], m, m))
-                padded[..., offset:offset+n, offset:offset+n] = field[..., top:top+n, left:left+n]
-                propagated = torch.fft.ifft2(torch.fft.fft2(padded) * transfers[index])
-                contribution = propagated[..., offset:offset+n, offset:offset+n]
-                result = contribution if result is None else result + contribution
-                index += 1
+        for index, (top, left) in enumerate(input_origins):
+            padded = field.new_zeros((*field.shape[:-2], m, m))
+            padded[..., offset:offset+n, offset:offset+n] = field[..., top:top+n, left:left+n]
+            propagated = torch.fft.ifft2(torch.fft.fft2(padded) * transfers[index])
+            contribution = propagated[..., offset:offset+n, offset:offset+n]
+            result = contribution if result is None else result + contribution
         return result
