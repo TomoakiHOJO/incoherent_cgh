@@ -179,4 +179,4 @@ A・B の実験に切り替えるときは `METHOD` を `"A"` または `"B"` �
 | コヒーレントで1更新あたりの独立マスク数 `B` | [study_coherent_mask_count.py](../examples/study_coherent_mask_count.py) の `--bs 2 4 8`、`--total-masks`。この比較は `B=2` を含めます。 |
 | インコヒーレントで間引く面とタイル数 | [study_two_plane_u50.py](../example_inc/study_two_plane_u50.py) の `--cases phase_only amplitude_only both_planes`、`--k 4`、`--propagation asm` または `shifted`。このランナーは `N=256`、`T=64`、学習波面50枚の系列です。 |
 
-これらの研究用 CLI は出力フォルダを最初の引数に取ります。ローカルだけで保存する場合は `--no-drive-copy` を付けます。引数の全一覧は、たとえば `.venv/bin/python example_inc/study_two_plane_u50.py --help` で確認できます。 [インコヒーレント実験の詳細](../example_inc/README.md)
+これらの研究用 CLI は出力フォルダを最初の引数に取ります。ローカルだけで保存する場合は `--no-drive-copy` を付けます。引数の全一覧は、たとえば `.venv/bin/python example_inc/study_two_plane_u50.py --help` で確認できます。 [インコヒーレント実験の詳細](../README.md#インコヒーレント光の実験)

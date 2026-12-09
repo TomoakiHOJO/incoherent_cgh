@@ -10,7 +10,7 @@
 | 11月30日のメモリ比較の基準 | [固定したベンチマークと依存ファイル](benchmarks/matched_native_rng_20261130/source_manifest.json)。[実行方法](../docs/asm_memory_comparison_implementation.md)から再計測できる |
 | 過去のソース | `archive/diagnostics/` 内の `before/` と `withdrawn_common_kernel/`。保存時の内容を維持 |
 
-再現するときはリポジトリ直下から旧 CLI の新しいパスを指定します。旧ベンチマークの設定は [インコヒーレント実験案内](../example_inc/README.md) にあります。既存の研究データと実験結果は元の場所を参照します。旧 out-of-core と RSS 計測には `psutil` が必要です。
+再現するときはリポジトリ直下から旧 CLI の新しいパスを指定します。旧ベンチマークの設定は [インコヒーレント実験案内](../README.md#インコヒーレント光の実験) にあります。既存の研究データと実験結果は元の場所を参照します。旧 out-of-core と RSS 計測には `psutil` が必要です。
 
 通常の `pytest` は `tests/` を使います。退避した小規模テストは明示的に指定できます。
 
