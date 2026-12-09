@@ -1,0 +1,29 @@
+{
+  "commit": "7ef642c7cdb1ac8468ce2554f117ffd8063a0eaa",
+  "date_jst": "2026-11-30",
+  "target": "data/targets/pepper.tiff",
+  "target_sha256": "4ec6f4bf85f111c89fa6a1da8e6be8a7956e36a5d06dbfb1cf9f7f60c21df9d6",
+  "sha256": {
+    "docs/asm_memory_comparison_policy.md": "ccfba851c00260ba1710b8f56ec469403b141c14191a1ca8553688971323ee67",
+    "example_inc/__init__.py": "bbd5e45360537c48a85ab7e15ea2b3a7903327863c36b39608192824076b89f2",
+    "example_inc/benchmark_matched_asm_memory.py": "69b373290e09007486063b9283b27f53744370ee6a4ef3036d11dcaa8928b84f",
+    "optics/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "optics/_tile_adjoint_fft.py": "38d92d9c4d1edc88fdb93935fdaee2702dec34c26977951aac112a6f4109380b",
+    "optics/asm_memory_comparison.py": "172f28fa22dfd69cac92c169c4fbd88929366cf7b0f5ab7ef198feccc3ba6fa1",
+    "optics/cgh_comparison_state.py": "8ca35af45c53385b1570abd3c598f2886d0138dddd3b14d90f7734895c844bbd",
+    "optics/coherent_memory_comparison.py": "7fffb6f90943f7a50cbcea0d4ac305b4422db0ec9a22ccd235e69b88878c6ebc",
+    "optics/image_utils.py": "39d22a0cc5cff49b3820ed4467f2f0e856c5a6291a7c7ce1c2928082c0e439f5",
+    "optics/incoherent.py": "060354811164498b2a04c8d2488a39cbbe28e48c40c942fdcd413c632a125270",
+    "optics/incoherent_streamed.py": "c80d628566c985d534864515db980d282328beefd4b95a02ddcf799bb537026d",
+    "optics/incoherent_tile_propagation.py": "33e39f4eacedf29db1efd1deaa717b824497a594055b6d1ffa86e207c300e6af",
+    "optics/incoherent_tilewise_adam.py": "6ba0c643f00e58ed6b26df35ea3f77daed18c81e9bd5d52a9a9100c80a11ddc0",
+    "optics/phase_utils.py": "2984cfab689026926ec9cf77ce9ffa735c66fb650c327e11d67f724dad4590c0",
+    "optics/propagation.py": "468c28cb4a0b8c5ec097a9dd21b288c7ced63b95496608a403496d003e3334d4",
+    "optics/region_wavefront_replay.py": "b40a1f6c41e2c47bebc104e2ebf15585c12c11a018f9b89342f9990252742acf",
+    "optics/shifted_asm.py": "fdac76afc840a7243cfa7cdb61d7f022c20121f10b8598e3dbd0819e4d662128",
+    "optics/shifted_asm_patch.py": "43e59a0398ff24169c2b253535b8f4ed48805af37e7c2966f502ecd4d3e7c4c8",
+    "optics/tile_support.py": "d8fd6cccc315201df311271557fa835aad42e4a8072791cda557a255a6d3cad8",
+    "utils/__init__.py": "acfec43ffd70b90d968c495968299df3387bdf4a3f9c661aca5ea36be2985ae3",
+    "utils/cuda_allocation_audit.py": "e13f8e0d7df471052bffce31d5087a0448d1a9a0ff027b15a33939554b56e8aa"
+  }
+}

@@ -1,3 +1,5 @@
+from itertools import combinations, product
+
 import pytest
 import torch
 
@@ -59,6 +61,31 @@ def test_shifted_training_evaluation_always_uses_full_asm_and_independent_counts
     assert shifted.counts['training']['zh_forward'] == 3
     assert shifted.counts['evaluation']['zh_forward'] == 3
     assert shifted._scope == 'training'
+
+
+@pytest.mark.parametrize('thin_phase', [False, True])
+def test_amplitude_ensemble_correction_matches_all_tiles_in_mean(thin_phase):
+    generator = torch.Generator().manual_seed(658)
+    model = ShiftedTwoPlaneTileIntensityEstimator(8, 4, 633e-9, 1e-5, .03, .05,
+                                                  amplitude_incoherent=True)
+    amplitude = torch.rand(8, 8, generator=generator).requires_grad_()
+    phase = torch.rand(8, 8, generator=generator).requires_grad_()
+    incident = torch.exp(2j * torch.pi * torch.rand(8, 8, generator=generator))
+    # Orthogonal sign columns cancel inter-amplitude terms exactly in this average.
+    signs = torch.tensor([[1, 1, 1, 1], [1, 1, -1, -1], [1, -1, 1, -1], [1, -1, -1, 1]])
+    waves = incident * signs.reshape(4, 2, 2).repeat_interleave(4, 1).repeat_interleave(4, 2)
+    masks = tuple(combinations(range(4), 2))
+    samples = list(product(range(len(waves)), masks, masks if thin_phase else (None,)))
+    wave_ids, amplitude_ids, phase_ids = zip(*samples)
+    corrected = model.estimates_checkpointed(amplitude, phase, waves[list(wave_ids)],
+        amplitude_ids=amplitude_ids, phase_ids=phase_ids if thin_phase else None, wave_batch=12).mean(0)
+    full = model.estimates(amplitude, phase, waves).mean(0)
+    torch.testing.assert_close(corrected, full, rtol=3e-4, atol=2e-6)
+    target = torch.rand(8, 8, generator=generator)
+    expected = torch.autograd.grad((full-target).square().mean(), (amplitude, phase))
+    actual = torch.autograd.grad((corrected-target).square().mean(), (amplitude, phase))
+    for left, right in zip(actual, expected):
+        torch.testing.assert_close(left, right, rtol=5e-4, atol=2e-6)
 
 
 def test_shifted_cache_rebuilt_after_model_move_and_invalid_options_rejected():

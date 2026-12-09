@@ -1,25 +1,28 @@
 # 共通9枚をそろえたメモリ比較の実行方法
 
-基準仕様: [asm_memory_comparison_policy.md](asm_memory_comparison_policy.md)。
-通常の逆設計実験・既存SSDベンチマークとは別の入口で実行する。
-今回の通常ASMにはSSD退避を使わない。
+11月30日のメモリ比較は、当時のコードと依存ファイルを固定した版で再計測する。
+[保存したソースの一覧](../archive/benchmarks/matched_native_rng_20261130/source_manifest.json)と
+[当時の計測仕様](../archive/benchmarks/matched_native_rng_20261130/source/docs/asm_memory_comparison_policy.md)を参照する。
+実行時はソースと既存の `data/targets/pepper.tiff` のSHA-256を確認し、使用したソースの情報を
+`reference_source.json` に保存する。GitHubへの接続は不要。
 
 ## 実行
 
-WSL2のプロジェクト直下から、プロジェクトのPythonを使う。
+WSL2のプロジェクト直下から、プロジェクトのPythonを使う。N=256・T=64で
+通常ASMとタイル方式を比較する場合は次のように実行する。既存の測定結果を残すため、新しい出力先を指定する。
 
 ```bash
-.venv/bin/python example_inc/benchmark_matched_asm_memory.py \
-  outputs_inc/matched_memory_run \
-  --case 1024 512 --case 2048 512 --case 4096 512 \
+.venv/bin/python example_inc/benchmark_matched_asm_memory_20261130.py \
+  outputs_inc/matched_20261130_n256_t64 \
+  --case 256 64 --method asm_gpu --method shifted_gpu --observation patch \
   --wavefronts 30 --warmups 1 --updates 3
 ```
 
-出力先は新規フォルダにする。各N/T/方式は独立した子プロセスで実行される。
+各N/T/方式は独立した子プロセスで実行される。
 GPUテストなど、別のGPU処理とは同時実行しない。
 条件別JSONと全条件の`comparison.json`を保存する。
 既定の3方式は`asm_gpu`、`shifted_gpu`、`shifted_ssd`。
-`--method`で選べる。`--scratch-parent`はローカルWSLディスクの既存フォルダを指定する。
+`--method`で選べる。`--scratch-parent`はローカルWSLディスクの既存フォルダの絶対パスを指定する。
 SSD作業ファイルは条件ごとの一時フォルダへ置き、測定後に削除する。
 
 `--coherent`を付けると、コヒーレントの通常ASM/C方式とC方式のSSD保持を比較する。
@@ -41,15 +44,15 @@ GPU保持の通常ASMとshifted ASMを計測し、各条件の時間とピーク
 `--region` は省略すると、今回の既定値（通常ASMはN×N、shifted ASMはT×T）で計測する。
 
 ```bash
-RUN=outputs_inc/matched_native_rng
+RUN=outputs_inc/matched_native_rng_repeat
 
-.venv/bin/python example_inc/benchmark_matched_asm_memory.py "$RUN/t64" \
+.venv/bin/python example_inc/benchmark_matched_asm_memory_20261130.py "$RUN/t64" \
   --case 128 64 --case 256 64 --case 512 64 \
   --method asm_gpu --method shifted_gpu --observation patch \
   --wavefronts 30 --warmups 1 --updates 3
 .venv/bin/python archive/mtg4/report_mtg4_figures.py "$RUN/t64" --performance-only
 
-.venv/bin/python example_inc/benchmark_matched_asm_memory.py "$RUN/t512" \
+.venv/bin/python example_inc/benchmark_matched_asm_memory_20261130.py "$RUN/t512" \
   --case 1024 512 --case 2048 512 --case 4096 512 \
   --method asm_gpu --method shifted_gpu --observation patch \
   --wavefronts 30 --warmups 1 --updates 3

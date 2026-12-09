@@ -63,8 +63,9 @@ def add_inverse_arguments(parser, project_root):
     parser.add_argument('--gradient-mode', choices=('direct','recompute','memory','speed'), default='direct')
     parser.add_argument('--skip-zero', action=argparse.BooleanOptionalAction, default=False,
                         help='In speed/memory mode, skip shifted tile pairs with provably zero transfer')
-    parser.add_argument('--wavefront-generation', choices=('auto', 'full', 'tile'), default='auto',
-                        help='auto uses tile seeds with memory + shifted Zh + sampled screens')
+    parser.add_argument('--wavefront-generation', choices=('auto', 'full', 'tile', 'tile-cuda'), default='auto',
+                        help='auto uses CPU-generated tiles with memory + shifted Zh + sampled screens; '
+                             'tile-cuda generates those tiles on CUDA')
     parser.add_argument('--full-eval-interval', type=int, default=0)
     parser.add_argument('--measure-training', action='store_true',
                         help='Measure learning updates and evaluate both intervals with full ASM')
@@ -244,13 +245,13 @@ class _TrainingMeasurement:
         if self.cuda is not None:
             torch.cuda.synchronize(self.cuda)
 
-    def start_update(self):
+    def start_interval(self):
         self.synchronize()
         if self.cuda is not None:
             torch.cuda.reset_peak_memory_stats(self.cuda)
         return time.perf_counter()
 
-    def finish_update(self, start):
+    def finish_interval(self, start):
         self.synchronize()
         self.seconds += time.perf_counter() - start
         if self.cuda is not None:
@@ -287,9 +288,12 @@ def run_inverse(args,project_root,script_file):
     sampled=[label for label in targets if getattr(args,'method_'+label.lower())=='sampled_shifted']
     stream_phase_tiles = memory_mode and args.method_zh == 'shifted' and len(sampled) == len(targets)
     generation = getattr(args, 'wavefront_generation', 'auto')
-    if generation == 'tile' and not stream_phase_tiles:
+    if generation in ('tile', 'tile-cuda') and not stream_phase_tiles:
         raise ValueError('Tile wavefront generation requires memory mode, shifted Zh and sampled screens')
     generate_tiles = stream_phase_tiles and generation != 'full'
+    generate_tiles_on_cuda = generation == 'tile-cuda'
+    if generate_tiles_on_cuda and args.device != 'cuda':
+        raise ValueError('--wavefront-generation tile-cuda requires --device cuda')
     scales={label:((args.size+args.tile_size-1)/args.size)**2 if args.patch_sampling=='random_partial' else 1.0 for label in sampled}
     output=get_output_directory(project_root,script_file,output_root='outputs_inc') if args.output_dir is None else args.output_dir.expanduser().resolve()
     output.mkdir(parents=True,exist_ok=True)
@@ -301,6 +305,7 @@ def run_inverse(args,project_root,script_file):
         'replay_per_tile_seeds' if generate_tiles else
         'replay_one_at_a_time' if memory_mode else 'retain_training_batch'
     )
+    config['training_wavefront_generation_device'] = 'cuda' if generate_tiles_on_cuda else 'cpu'
     config['effective_train_batch_size']=(train_batch_size if args.gradient_mode in ('memory', 'recompute')
                                           else args.train_wavefronts)
     config['effective_eval_batch_size']=eval_batch_size
@@ -308,7 +313,8 @@ def run_inverse(args,project_root,script_file):
     if measurement is not None:
         config.update(evaluation_propagation='ordinary ASM in both intervals',
                       evaluation_normalization=None,
-                      training_memory_metric='max CUDA allocated bytes over learning updates')
+                      training_memory_metric='max CUDA allocated bytes over measured learning intervals',
+                      training_measurement_scope='wavefronts, forward, backward and Adam; gradient validation excluded')
     (output/'run_config.json').write_text(json.dumps(config,indent=2,ensure_ascii=False,allow_nan=False))
     print(f'Zh={args.zh:g} m ({args.method_zh}), Z1={args.z1:g} m ({args.method_z1}), Z2={args.z2} ({args.method_z2 if args.z2 is not None else "disabled"})',flush=True)
     start=time.perf_counter()
@@ -357,11 +363,13 @@ def run_inverse(args,project_root,script_file):
         if measurement is not None:
             if evaluation_history[-1]['reached_target']:
                 break
-            update_start = measurement.start_update()
+            interval_start = measurement.start_interval()
         optimizer.zero_grad(set_to_none=True)
         if generate_tiles:
             waves = RandomTiledWavefrontReplay(
-                args.train_wavefronts, args.size, generator, tile_size=args.tile_size)
+                args.train_wavefronts, args.size, generator, tile_size=args.tile_size,
+                generate_on_device=generate_tiles_on_cuda,
+            )
         elif memory_mode:
             waves = RandomWavefrontReplay(args.train_wavefronts, args.size, generator)
         else:
@@ -375,13 +383,17 @@ def run_inverse(args,project_root,script_file):
             if not torch.isfinite(loss):
                 raise RuntimeError('Non-finite training loss')
             loss.backward()
+        if measurement is not None:
+            measurement.finish_interval(interval_start)
         if not all(parameter.grad is not None and torch.isfinite(parameter.grad).all() for parameter in (amplitude,phase)):
             raise RuntimeError('Missing or non-finite gradient')
+        if measurement is not None:
+            interval_start = measurement.start_interval()
         for group, initial_lr in zip(optimizer.param_groups, initial_rates):
             group['lr'] = scheduled_learning_rate(step, initial_lr, args.steps, use_schedule=use_lr_schedule)
         projected_step(optimizer,amplitude,phase,amplitude_max=args.amplitude_max)
         if measurement is not None:
-            measurement.finish_update(update_start)
+            measurement.finish_interval(interval_start)
         row={'step':step,'train_mse':loss.item(),'amplitude_min':amplitude.detach().min().item(),'amplitude_mean':amplitude.detach().mean().item(),'amplitude_max':amplitude.detach().max().item()}
         for label,value in predicted.items():
             row[f'train_objective_{label}']=screen_mse_terms(value.detach(),targets[label],patches.get(label),scale=scales.get(label,1.0))[0].item()

@@ -13,9 +13,15 @@ from optics.incoherent_sampling_moments import unbiased_subset_intensity, unbias
 
 
 class ShiftedTwoPlaneTileIntensityEstimator(TwoPlaneTileIntensityEstimator):
+    """Estimate per-wave intensity with optional ensemble amplitude correction.
+
+    Ensemble correction assumes zero mutual coherence across amplitude tiles
+    and applies the inverse retention factor to their summed field's intensity.
+    """
+
     def __init__(self, n, tile_size, wavelength, pitch, zh, z1, *, device='cpu',
                  pad_factor=2, transfer_phase_dtype=torch.float32,
-                 mask_delta_pixels=None, fft_batch=16):
+                 mask_delta_pixels=None, fft_batch=16, amplitude_incoherent=False):
         if pad_factor != 2 or transfer_phase_dtype != torch.float32:
             raise ValueError('Selected shifted ASM requires padding2 and float32 transfer phase')
         if not isinstance(fft_batch, int) or fft_batch < 1:
@@ -26,6 +32,7 @@ class ShiftedTwoPlaneTileIntensityEstimator(TwoPlaneTileIntensityEstimator):
         super().__init__(n, tile_size, wavelength, pitch, zh, z1, device=device,
                          pad_factor=pad_factor, transfer_phase_dtype=transfer_phase_dtype)
         self.fft_batch = fft_batch
+        self.amplitude_incoherent = amplitude_incoherent
         self.mask_delta_pixels = float(halfwidth)
         self.shifted = SubsampledIncoherentPropagation(n, tile_size, wavelength, pitch, zh, z1,
             transfer_phase_dtype=transfer_phase_dtype, mask_type='soft',
@@ -105,12 +112,18 @@ class ShiftedTwoPlaneTileIntensityEstimator(TwoPlaneTileIntensityEstimator):
         a = core._as_tiles(amplitude)[ai]
         w = core._as_tiles(waves)[batch, ai]
         q = torch.exp(1j * core._as_tiles(phase)[pi])
-        if amplitude_ids is None:
+        if amplitude_ids is None or self.amplitude_incoherent:
+            # Independent, zero-mean tile illumination cancels cross-amplitude
+            # terms in expectation. Keep the coherent sum for each sampled wave.
+            amplitude_gain = self.total_tiles / ka
             v = self._tracked('zh', b, lambda: self._summed(w*a, ai, pi, h, core.zh))
+            if phase_ids is None:
+                fields = self._tracked('z1', b, lambda: self._dense(v*q, s, core.screen))
+                return amplitude_gain * core._as_field(fields).abs().square()
             fields = self._tracked('z1', b*kp, lambda:
                 self._individual(v*q, pi, all_ids, s, core.screen))
             fields = core._as_field(fields).transpose(0, 1)
-            return unbiased_subset_intensity(fields.sum(0).abs().square(),
+            return amplitude_gain * unbiased_subset_intensity(fields.sum(0).abs().square(),
                 fields.abs().square().sum(0), self.total_tiles, kp)
         v = self._tracked('zh', b*ka, lambda: self._individual(w*a, ai, pi, h, core.zh))
         value = v * q[:, None]
