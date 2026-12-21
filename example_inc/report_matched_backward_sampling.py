@@ -75,8 +75,8 @@ def load_rows(source):
         rows.append(dict(
             label=label, forward=forward, backward=backward, other_time=other_time,
             total=statistics.median(wall), min=min(wall), max=max(wall),
-            common=common / 2 ** 20, other_initial=(baseline - common) / 2 ** 20,
-            increment=(allocated - baseline) / 2 ** 20, allocated=allocated / 2 ** 20,
+            common=common / 2 ** 20, other_memory=(allocated - common) / 2 ** 20,
+            allocated=allocated / 2 ** 20,
             reserved=reserved / 2 ** 20,
         ))
     return rows, labels, meta
@@ -108,8 +108,7 @@ def plot(rows, labels, meta, dest):
                 ecolor="#000000", capsize=4, linewidth=1.05)
     memory_y = stack(mem, [
         ("common", "共通状態（9枚）", "#CC4C4C"),
-        ("other_initial", "計測前のその他", "#4D9970"),
-        ("increment", "更新中の増加分", "#A8C6D8"),
+        ("other_memory", "その他", "#4D9970"),
     ])
     np.testing.assert_allclose(memory_y, column("allocated"), rtol=0., atol=1e-12)
     for i, row in enumerate(rows):
@@ -140,8 +139,6 @@ def plot(rows, labels, meta, dest):
     fig.text(.5, .106, f"各条件の下段は位相面の使用タイル数（順伝播 / 逆伝播）と損失。ウォームアップ{warmups}回の後に{updates}更新を計測。",
              ha="center", fontsize=10.2)
     fig.text(.5, .067, f"時間は総時間が中央値の更新の内訳。エラーバーは最小～最大。GPUメモリは{updates}更新中の最大 allocated。",
-             ha="center", fontsize=10.2)
-    fig.text(.5, .032, "更新中の増加分は、各条件の計測前の割り当てとピークの差。",
              ha="center", fontsize=10.2)
     fig.subplots_adjust(left=.07, right=.977, top=.725, bottom=.226, wspace=.2)
 
