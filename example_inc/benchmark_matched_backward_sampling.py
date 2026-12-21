@@ -1,7 +1,7 @@
-"""Matched aligned-patch CUDA benchmark for Experiment 3 (backward-only phase-tile sampling).
+"""Matched full-screen CUDA benchmark for Experiment 3 (backward-only phase-tile sampling).
 
 Uses the frozen 2026-11-30 matched-native-RNG source so memory and wall-time
-measurements are directly comparable with benchmark_matched_thinning.py.
+measurements are directly comparable with benchmark_matched_asm_memory_20261130.py.
 """
 import argparse
 from dataclasses import asdict
@@ -61,39 +61,44 @@ class MatchedBackwardSampling(MatchedIncoherentComparison):
         self._observations(origin)
         if self.state.stage != "accumulating":
             raise RuntimeError("Call forward to start this iteration before backward")
-        if origin is None:
-            raise ValueError("Use one aligned observation patch")
-
+        n = self.config.size
         selected = set(source.backward_phase_origins)
-        self.stream.patches["Z1"] = origin
         screen = self.stages[1]
         zh = self.stages[0]
         scale = (2.0 / len(source)) * self.backward_gain
-        for (wave,) in source.batches(1, self.device):
-            output = self.stream._output_field(self.state.amplitude, self.state.phase, wave, screen, origin)
-            output.mul_(residual).mul_(scale)
-            for phase_origin, window in self.stream._inputs(screen, origin):
-                if phase_origin not in selected:
-                    continue
-                grad = screen.tile_pair(output, phase_origin, origin, adjoint=True)
-                field = self.stream._phase_input(self.state.amplitude, wave, phase_origin)
-                modulation = torch.exp(1j * self.state.phase[window])
-                field.mul_(modulation)
-                field.imag.neg_()
-                field.mul_(grad)
-                self.state.add(1, window, field.imag)
-                del field
-                modulation.imag.neg_()
-                grad.mul_(modulation)
-                del modulation
-                for input_origin, input_window in self.stream._inputs(zh, phase_origin):
-                    contribution = zh.tile_pair(grad, input_origin, phase_origin, adjoint=True)
-                    contribution.imag.neg_()
-                    contribution.mul_(wave[input_window])
-                    self.state.add(0, input_window, contribution.real)
-                    del contribution
-                del grad
-            del output, wave
+        for position in self._observations(origin):
+            if origin is None:
+                _, patch_residual = self._loss(self._shifted_mean(source, position), position, n * n)
+            else:
+                patch_residual = residual
+            self.stream.patches["Z1"] = position
+            for (wave,) in source.batches(1, self.device):
+                output = self.stream._output_field(self.state.amplitude, self.state.phase, wave, screen, position)
+                output.mul_(patch_residual).mul_(scale)
+                for phase_origin, window in self.stream._inputs(screen, position):
+                    if phase_origin not in selected:
+                        continue
+                    grad = screen.tile_pair(output, phase_origin, position, adjoint=True)
+                    field = self.stream._phase_input(self.state.amplitude, wave, phase_origin)
+                    modulation = torch.exp(1j * self.state.phase[window])
+                    field.mul_(modulation)
+                    field.imag.neg_()
+                    field.mul_(grad)
+                    self.state.add(1, window, field.imag)
+                    del field
+                    modulation.imag.neg_()
+                    grad.mul_(modulation)
+                    del modulation
+                    for input_origin, input_window in self.stream._inputs(zh, phase_origin):
+                        contribution = zh.tile_pair(grad, input_origin, phase_origin, adjoint=True)
+                        contribution.imag.neg_()
+                        contribution.mul_(wave[input_window])
+                        self.state.add(0, input_window, contribution.real)
+                        del contribution
+                    del grad
+                del output, wave
+            if origin is None:
+                del patch_residual
         self.state.finish_gradients()
 
 
@@ -132,7 +137,7 @@ def reference_metadata(args, reference, directory):
     frozen.ROOT = root
     frozen.command = lambda *command: subprocess.check_output(command, cwd=REPO, text=True).strip()
     info = frozen.metadata(SimpleNamespace(warmups=args.warmups, updates=args.updates,
-                                           coherent=False, observation="patch", paired=False,
+                                           coherent=False, observation="full", paired=False,
                                            no_skip=False, audit=False))
     info["checkout"] = {key: info.pop(key) for key in ("git", "branch", "git_status")}
     info["git"] = manifest["commit"]
@@ -155,7 +160,7 @@ def run_condition(args, condition, reference, output):
     with TemporaryDirectory(prefix="matched-backward-source-") as temporary:
         metadata = reference_metadata(args, reference, temporary)
     metadata["mask_seed"] = MASK_SEED if condition == "sampled_backward" else None
-    metadata["stage_timing"] = "Synchronized wall time. Overall wall time includes seed/mask and origin draws."
+    metadata["stage_timing"] = "Synchronized wall time. Overall wall time includes seed/mask draw."
     metadata["cuda_peak_scope"] = "PyTorch allocated/reserved after warmup; excludes CUDA context and driver allocations."
     torch.cuda.reset_peak_memory_stats()
     model = new_model(config, condition, "cuda", args.backward_tiles)
@@ -166,11 +171,8 @@ def run_condition(args, condition, reference, output):
 
     def sequence():
         wave_rng = torch.Generator().manual_seed(config.noise_seed)
-        patch_rng = random.Random(config.patch_seed)
-        side = config.size // config.tile
         while True:
-            yield model.source(wave_rng), (patch_rng.randrange(side) * config.tile,
-                                           patch_rng.randrange(side) * config.tile)
+            yield model.source(wave_rng), None
 
     updates = sequence()
     for _ in range(args.warmups):
@@ -199,7 +201,7 @@ def run_condition(args, condition, reference, output):
         total_tiles=total_tiles, forward_phase_tiles=total_tiles, backward_phase_tiles=keep_backward,
         backward_gain=total_tiles / keep_backward, loss="mean intensity MSE",
         execution_layout=dict(propagation="shifted tiles on both stages", random_generation_region=t,
-                              observation="grid-aligned patch", observation_side=t,
+                              observation="full screen", observation_side=config.size,
                               adam_side=t, precision="complex64 propagation, float32 mean MSE"),
         initialization_peak_bytes=initialization_peak, resident_arrays=resident,
         common_gpu_logical_bytes=common, baseline_allocated_bytes=baseline,
@@ -210,11 +212,13 @@ def run_condition(args, condition, reference, output):
                         workspace_dtype="uint8", workspace_shapes=[[n] for n in stage.fft.workspace_sizes])
                    for label, stage in zip(("Zh", "Z1"), model.stages)],
         objective_buffers=[
-            dict(name="mean_then_MSE_residual", shape=[t, t], dtype="float32", theoretical_bytes=t * t * 4),
+            dict(name="mean_then_MSE_residual", shape=[t, t], dtype="float32", theoretical_bytes=t * t * 4,
+                 note="Regenerated per output tile in backward; no full-screen residual is retained"),
         ],
         replay=(
-            "Full-tile forward MSE; backward recomputes the full-tile output field per wave and "
-            f"applies adjoints on {keep_backward} of {total_tiles} phase tiles (scaled by {total_tiles / keep_backward:g})."
+            "Full-screen full-tile forward MSE (no N×N residual retained); backward regenerates each output tile's "
+            "residual and full-tile output field per wave, applying adjoints on "
+            f"{keep_backward} of {total_tiles} phase tiles (scaled by {total_tiles / keep_backward:g})."
         ),
         buffer_accounting="Logical array capacities and cuFFT workspace; peaks are allocator measurements.",
         iterations=[],
@@ -241,7 +245,7 @@ def run_condition(args, condition, reference, output):
         measure("moments", model.state.update_moments)
         measure("parameters", model.state.update_parameters)
         elapsed = (time.perf_counter() - started) * 1e3
-        row = dict(iteration=iteration + 1, origin=list(origin), loss=loss.item(), stages=stages,
+        row = dict(iteration=iteration + 1, origin=None, loss=loss.item(), stages=stages,
                    wall_ms=elapsed, adam_ms=stages["moments"]["wall_ms"] + stages["parameters"]["wall_ms"],
                    peak_allocated_bytes=max(stage["peak_allocated_bytes"] for stage in stages.values()),
                    peak_reserved_bytes=max(stage["peak_reserved_bytes"] for stage in stages.values()),
@@ -252,10 +256,10 @@ def run_condition(args, condition, reference, output):
     write_json(output, result)
 
 
-def autograd_reference(model, waves, amplitude, phase, target_patch, origin, selected_origins=None):
-    """Direct autograd check matching full-tile forward MSE and masked backward adjoints."""
+def autograd_reference(model, waves, amplitude, phase, target_full, selected_origins=None):
+    """Direct autograd check matching full-screen forward MSE and masked backward adjoints."""
     zh, z1 = model.stages
-    t = model.config.tile
+    n, t = model.config.size, model.config.tile
     p = (zh.fft_size - t) // 2
     crop = zh.crop
 
@@ -267,23 +271,25 @@ def autograd_reference(model, waves, amplitude, phase, target_patch, origin, sel
     selected = set(model.origins) if selected_origins is None else set(selected_origins)
     gain = len(model.origins) / len(selected)
 
-    outputs = []
-    for wave in waves:
-        out = torch.zeros((t, t), dtype=torch.complex64, device=waves.device)
-        for p_origin, p_win in model.stream._inputs(z1, origin):
-            v = torch.zeros((t, t), dtype=torch.complex64, device=waves.device)
-            for a_origin, a_win in model.stream._inputs(zh, p_origin):
-                v = v + propagate_pair(wave[a_win] * amplitude[a_win], zh, a_origin, p_origin)
-            mod = v * torch.exp(1j * phase[p_win])
-            if p_origin not in selected:
-                mod = mod.detach()
-            else:
-                # Forward value stays exact; backward gradient is scaled by gain.
-                mod = mod.detach() + gain * (mod - mod.detach())
-            out = out + propagate_pair(mod, z1, p_origin, origin)
-        outputs.append(out)
-    mean = torch.stack([o.abs().square() for o in outputs]).mean(0)
-    loss = (mean - target_patch).square().mean()
+    loss = torch.zeros((), dtype=torch.float32, device=waves.device)
+    for screen_origin in model.origins:
+        outputs = []
+        for wave in waves:
+            out = torch.zeros((t, t), dtype=torch.complex64, device=waves.device)
+            for p_origin, p_win in model.stream._inputs(z1, screen_origin):
+                v = torch.zeros((t, t), dtype=torch.complex64, device=waves.device)
+                for a_origin, a_win in model.stream._inputs(zh, p_origin):
+                    v = v + propagate_pair(wave[a_win] * amplitude[a_win], zh, a_origin, p_origin)
+                mod = v * torch.exp(1j * phase[p_win])
+                if p_origin not in selected:
+                    mod = mod.detach()
+                else:
+                    # Forward value stays exact; backward gradient is scaled by gain.
+                    mod = mod.detach() + gain * (mod - mod.detach())
+                out = out + propagate_pair(mod, z1, p_origin, screen_origin)
+            outputs.append(out)
+        mean = torch.stack([o.abs().square() for o in outputs]).mean(0)
+        loss = loss + (mean - target_full[window_at(screen_origin, t)]).square().sum() / (n * n)
     grad_a, grad_p = torch.autograd.grad(loss, (amplitude, phase))
     return loss, grad_a, grad_p
 
@@ -295,8 +301,6 @@ def validate(device):
     config = ComparisonConfig(64, 16, wavefronts=4, zh=.013, z1=.016, mask_delta_pixels=4.)
     rng = np.random.default_rng(20)
     target = rng.uniform(0., 1., (config.size, config.size)).astype(np.float32)
-    origin = (16, 16)
-    win = window_at(origin, config.tile)
     for condition, keep in (("full_backward", 16), ("sampled_backward", 4)):
         model = new_model(config, condition, device, keep)
         model.state.initialize(target, seed=config.phase_seed)
@@ -308,12 +312,13 @@ def validate(device):
             for (wave,) in source.batches(1, device)
         ])
         a, p = (model.state.arrays[key].clone().requires_grad_() for key in ("amplitude", "phase"))
-        target_patch = model.state.read("target", win)
+        target_full = model.state.arrays["target"]
         selected = getattr(source, "backward_phase_origins", None)
-        loss_ref, grad_a, grad_p = autograd_reference(model, waves, a, p, target_patch, origin, selected)
+        loss_ref, grad_a, grad_p = autograd_reference(model, waves, a, p, target_full, selected)
 
-        loss, residual = model.forward(source, origin)
-        model.backward(source, origin, residual)
+        loss, residual = model.forward(source, None)
+        assert residual is None
+        model.backward(source, None, residual)
         errors = {}
         for name, left, right in (
             ("loss", loss, loss_ref),
@@ -336,7 +341,7 @@ def validate(device):
             replay = model.source(torch.Generator().manual_seed(config.noise_seed))
             assert replay.backward_phase_origins == source.backward_phase_origins
         print(condition, "max |error|:", errors, flush=True)
-    print("Validation passed for full_backward and sampled_backward.")
+    print("Validation passed for full_backward and sampled_backward (full screen).")
 
 
 def main():
@@ -375,7 +380,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         config = dict(reference, case=args.case, backward_tiles=args.backward_tiles,
                       wavefronts=args.wavefronts, warmups=args.warmups, updates=args.updates,
-                      region=None, observation="patch")
+                      region=None, observation="full")
         run_config = args.output / "config.json"
         if run_config.exists() and json.loads(run_config.read_text(encoding="utf-8")) != config:
             raise ValueError("Benchmark settings or source changed. Use a new output directory.")

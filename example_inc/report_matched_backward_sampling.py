@@ -1,4 +1,4 @@
-"""Plot matched single-patch time and peak allocated GPU memory for Experiment 3 (backward sampling).
+"""Plot matched full-screen time and peak allocated GPU memory for Experiment 3 (backward sampling).
 
 Uses the exact visual layout, palette, typography, and annotations of
 report_matched_thinning_performance.py.
@@ -49,7 +49,7 @@ def load_rows(source):
         case = cases[name]
         config, iterations = case["config"], case["iterations"]
         assert (config["zh"], config["z1"], config["paired"], config["skip_zero"]) == (.03, .05, False, True)
-        assert case["execution_layout"]["observation"] == "grid-aligned patch"
+        assert case["execution_layout"]["observation"] == "full screen"
         assert case["loss"] == "mean intensity MSE"
         cur_meta = (config["size"], config["tile"], config["wavefronts"], config["rate"],
                     case["metadata"]["warmups"], len(iterations))
@@ -132,7 +132,7 @@ def plot(rows, labels, meta, dest):
     ax.set_title("1更新あたりの計算時間", fontsize=17, pad=34)
     mem.set_title("ピークGPUメモリ（allocated）", fontsize=17, pad=34)
     fig.suptitle("逆伝播のみの位相タイル間引きによる更新時間とGPUメモリの比較", fontsize=20, y=.982)
-    fig.text(.5, .906, f"実験3　N = {size}、T = {tile}、{wavefronts}波面／更新、格子整列パッチ（A方式）",
+    fig.text(.5, .906, f"実験3　N = {size}、T = {tile}、{wavefronts}波面／更新、全面評価（全タイル）",
              ha="center", fontsize=12)
     fig.text(.5, .862, f"両区間 Shifted ASM、Zh = 3 cm、Z1 = 5 cm、学習率 {rate:g} 固定",
              ha="center", fontsize=11)
