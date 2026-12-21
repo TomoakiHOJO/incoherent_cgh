@@ -12,6 +12,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent import projected_step, random_wavefronts_on_device
 from optics.incoherent_phase_estimators import independent_residual_product, residual_u_statistic
 from optics.incoherent_sampling import draw_two_plane_masks, evaluate_estimator, two_plane_estimates
@@ -25,6 +26,12 @@ DEFAULT_TRAIN_WAVEFRONTS = 100
 DEFAULT_TRAIN_UPDATES = 8000
 FULL_UPDATES, FULL_WAVEFRONTS = 4000, 30
 LEARNING_RATE = 0.05
+WAVEFRONT_SWEEP = {15: 20000, 30: 15000, 50: 10000, 100: 8000}
+FULL_WAVEFRONT_SWEEP = {waves: steps // 2 for waves, steps in WAVEFRONT_SWEEP.items()}
+LR_SCHEDULES = ("fixed", "cosine")
+PHASE_LR_TRIALS = ("fixed-025", "step")
+PHASE_LR_WAVEFRONTS = 15
+STEP_RATES = (LEARNING_RATE, 0.02, 0.01)
 SEEDS = dict(initial=42, waves=43, evaluation=44, masks_primary=46, masks_phase_for_both=47)
 REFERENCE = ROOT / "outputs_inc/2026-11-24_u50_shifted_phase_k4"
 TARGET_HASH = "df8a773904cac60d107d5c4dc7404fb16f335393534fe3c0a285a8693b13a2ca"
@@ -33,7 +40,7 @@ SOURCES = (Path(__file__), ROOT / "example_inc/study_two_plane_u50.py", ROOT / "
                "incoherent_shifted_estimators", "incoherent_two_plane_estimators",
                "incoherent_phase_estimators", "incoherent_sampling", "incoherent_sampling_moments",
                "incoherent_subsampled", "tile_grid_propagation", "propagation", "shifted_asm",
-               "incoherent", "phase_utils")))
+               "incoherent", "phase_utils", "experiment_utils")))
 
 
 def model_for(device, fft_batch, n=256, tile=64):
@@ -64,7 +71,20 @@ def objective(model, amplitude, phase, waves, target, ids, name, amplitude_batch
     return independent_residual_product(first.mean(0), second.mean(0), target)
 
 
-def setup(args, *, full=False):
+def learning_rate_at(step, budget, schedule):
+    """Rate for a one-based Adam update."""
+    if schedule == "fixed-025":
+        return 0.025
+    if schedule == "step":
+        if step <= budget // 4:
+            return STEP_RATES[0]
+        if step <= budget // 2:
+            return STEP_RATES[1]
+        return STEP_RATES[2]
+    return scheduled_learning_rate(step - 1, LEARNING_RATE, budget, use_schedule=schedule == "cosine")
+
+
+def setup(args, *, full=False, experiment_options=None, extra_sources=()):
     historical = read(REFERENCE / "config.json")
     expected = dict(n=256, t=64, wavelength_nm=633, pitch_um=10, zh_mm=30, z1_mm=50,
                     mask_halfwidth=16., seeds=SEEDS, initial_amplitude=1, amplitude_bounds=[0, 4])
@@ -80,22 +100,35 @@ def setup(args, *, full=False):
         training_propagation=["shifted", "shifted"], training_observation="full screen",
         shifted_mask=dict(type="soft", halfwidth_pixels=16., boundary_weight=.5, nyquist_average=True),
         initial_amplitude=1, initial_phase="random", amplitude_bounds=[0, 4], seeds=SEEDS,
-        steps=args.steps, learning_rate=LEARNING_RATE, schedule="fixed",
+        steps=args.steps, learning_rate=learning_rate_at(1, args.steps, args.lr_schedule),
+        schedule=args.lr_schedule,
         train_wavefronts=wavefronts, product_groups=product_groups, evaluation_wavefronts=300,
         evaluation_propagation=["asm", "asm"], evaluation_masks="all tiles on both planes",
         target_sha256=TARGET_HASH, reference_commit=historical["commit"],
         reference_config_sha256=digest(REFERENCE / "config.json"),
-        source_hashes={str(path.relative_to(ROOT)): digest(path) for path in SOURCES},
+        source_hashes={str(path.relative_to(ROOT)): digest(path) for path in (*SOURCES, *extra_sources)},
         training_time="sampling through Adam; excludes held-out evaluation and output",
         device=str(args.device),
         **{key: getattr(args, key) for key in ("fft_batch", "wave_batch", "amplitude_batch",
                                                "eval_batch", "eval_interval", "checkpoint_interval")},
     )
     if full:
-        config.update(conditions={"full": [16, 16]}, objectives=["mse"],
-                      steps=FULL_UPDATES, train_wavefronts=FULL_WAVEFRONTS)
+        config.update(conditions={"full": [16, 16]}, objectives=["mse"])
         del config["product_groups"]
         del config["amplitude_correction"], config["phase_correction"]
+    elif args.lr_schedule != "fixed":
+        config.update(conditions={case: list(CASES[case]) for case in (args.case or CASES)},
+                      objectives=list(dict.fromkeys(args.loss or LOSSES)))
+        if "product" not in config["objectives"]:
+            del config["product_groups"]
+    if args.lr_schedule != "fixed":
+        config["final_learning_rate"] = learning_rate_at(args.steps, args.steps, args.lr_schedule)
+    if args.lr_schedule == "step":
+        config["learning_rate_segments"] = [
+            dict(last_update=end, learning_rate=rate)
+            for end, rate in zip((args.steps // 4, args.steps // 2, args.steps), STEP_RATES)
+        ]
+    config.update(experiment_options or {})
     settings = args.output / "config.json"
     if settings.exists():
         if read(settings)["experiment"] != config:
@@ -108,7 +141,7 @@ def setup(args, *, full=False):
 
 
 def train_case(args, case, name, target, evaluation, *, budget=DEFAULT_TRAIN_UPDATES,
-               wavefronts=DEFAULT_TRAIN_WAVEFRONTS):
+               wavefronts=DEFAULT_TRAIN_WAVEFRONTS, lr_schedule="fixed", loss_backward=None):
     dest = args.output / f"{case}_{name}"
     if (dest / "result.json").is_file():
         return
@@ -118,7 +151,8 @@ def train_case(args, case, name, target, evaluation, *, budget=DEFAULT_TRAIN_UPD
     model = model_for(device, args.fft_batch, n, n // 4)
     amplitude = torch.ones_like(target).requires_grad_()
     phase = make_initial_phase(n, device, "random", seed=SEEDS["initial"]).requires_grad_()
-    optimizer = torch.optim.Adam([amplitude, phase], lr=LEARNING_RATE, fused=device.type == "cuda")
+    optimizer = torch.optim.Adam([amplitude, phase], lr=learning_rate_at(1, budget, lr_schedule),
+                                 fused=device.type == "cuda")
     wave_rng = torch.Generator(device=device).manual_seed(SEEDS["waves"])
     rng_a = random.Random(SEEDS["masks_primary"])
     rng_p = random.Random(SEEDS["masks_phase_for_both"])
@@ -158,14 +192,21 @@ def train_case(args, case, name, target, evaluation, *, budget=DEFAULT_TRAIN_UPD
         sync(device)
         began = time.perf_counter()
         optimizer.zero_grad(set_to_none=True)
-        ids = draw_ids(case, name, wavefronts, rng_a, rng_p)
         waves = random_wavefronts_on_device(wavefronts, n, wave_rng, device)
-        loss = objective(model, amplitude, phase, waves, target, ids, name,
-                         args.amplitude_batch, args.wave_batch)
-        loss.backward()
+        if loss_backward is None:
+            ids = draw_ids(case, name, wavefronts, rng_a, rng_p)
+            loss = objective(model, amplitude, phase, waves, target, ids, name,
+                             args.amplitude_batch, args.wave_batch)
+            loss.backward()
+        else:
+            loss = loss_backward(model, amplitude, phase, waves, target, rng_a, rng_p)
         if not bool(torch.isfinite(loss) & torch.isfinite(amplitude.grad).all()
                     & torch.isfinite(phase.grad).all()):
             raise RuntimeError(f"Nonfinite loss or gradient at {dest.name} update {step}")
+        if lr_schedule in ("cosine", "step"):
+            rate = learning_rate_at(step, budget, lr_schedule)
+            for group in optimizer.param_groups:
+                group["lr"] = rate
         projected_step(optimizer, amplitude, phase)
         sync(device)
         seconds += time.perf_counter() - began
@@ -194,6 +235,52 @@ def train_case(args, case, name, target, evaluation, *, budget=DEFAULT_TRAIN_UPD
 def csv_rows(path):
     with path.open(newline="") as stream:
         return list(csv.DictReader(stream))
+
+
+def plot_wavefront_sweep(root):
+    curves = {}
+    for wavefronts, budget in WAVEFRONT_SWEEP.items():
+        run = root / f"m{wavefronts}_{budget}"
+        condition = run / "phase_only_u"
+        if not (condition / "result.json").is_file():
+            raise ValueError(f"Incomplete wavefront sweep: {condition}")
+        config = read(run / "config.json")["experiment"]
+        if (config["schedule"], config["train_wavefronts"], config["steps"]) != ("cosine", wavefronts, budget):
+            raise ValueError(f"Unexpected wavefront sweep settings: {run}")
+        curves[wavefronts] = {int(row["updates"]): float(row["eval_mse"])
+                              for row in csv_rows(condition / "evaluation.csv")}
+        if max(curves[wavefronts], default=-1) != budget:
+            raise ValueError(f"Missing final evaluation at update {budget}: {condition}")
+
+    common_update = max(set.intersection(*(set(curve) for curve in curves.values())))
+    summary = []
+    for wavefronts, curve in curves.items():
+        budget = WAVEFRONT_SWEEP[wavefronts]
+        best_update = min(curve, key=curve.get)
+        summary.append(dict(train_wavefronts=wavefronts, updates=budget, final_eval_mse=curve[budget],
+                            best_updates=best_update, best_eval_mse=curve[best_update],
+                            common_updates=common_update, common_eval_mse=curve[common_update]))
+    write_csv(root / "summary.csv", summary)
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from utils.study_figures import font_family
+
+    japanese = font_family != "DejaVu Sans"
+    style = {key: "#000000" for key in ("text.color", "axes.labelcolor", "xtick.color",
+                                       "ytick.color", "legend.labelcolor")}
+    with plt.rc_context(style):
+        fig, ax = plt.subplots(figsize=(7, 4.3), layout="constrained")
+        for wavefronts, curve in curves.items():
+            updates = sorted(curve)
+            ax.plot(updates, [curve[step] for step in updates], label=f"M = {wavefronts}")
+        ax.set(xlabel="反復回数" if japanese else "Updates",
+               ylabel="全面通常 ASM 評価 MSE" if japanese else "Full ASM evaluation MSE")
+        ax.legend()
+        for suffix in ("png", "pdf"):
+            fig.savefig(root / f"phase4_u_wavefront_mse_by_update.{suffix}", dpi=175)
+        plt.close(fig)
 
 
 def plot(root):
@@ -341,7 +428,10 @@ def validate(device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("train", "train-full", "plot", "validate"))
+    parser.add_argument("action", choices=("train", "train-full", "plot", "validate",
+                                         "train-wavefront-sweep", "plot-wavefront-sweep",
+                                         "train-full-wavefront-sweep", "report-full-wavefront-sweep",
+                                         "train-phase-lr-comparison", "report-phase-lr-comparison"))
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--device", type=torch.device, default=torch.device("cuda"))
     parser.add_argument("--target", type=Path, default=REFERENCE / "target.npy")
@@ -349,8 +439,12 @@ def main():
     parser.add_argument("--loss", choices=LOSSES, action="append")
     parser.add_argument("--train-wavefronts", type=int,
                         help="Incident waves per update for train (default: 100)")
+    parser.add_argument("--comparison-wavefronts", type=int, choices=WAVEFRONT_SWEEP, nargs="+",
+                        help="Wavefront counts for the phase learning-rate comparison (default: 15)")
     parser.add_argument("--steps", type=int,
                         help=f"Adam updates for train (default: {DEFAULT_TRAIN_UPDATES})")
+    parser.add_argument("--lr-schedule", choices=LR_SCHEDULES + PHASE_LR_TRIALS,
+                        help="Learning-rate schedule for train (default: fixed)")
     parser.add_argument("--fft-batch", type=int, default=16)
     parser.add_argument("--wave-batch", type=int, default=2)
     parser.add_argument("--amplitude-batch", type=int, default=2)
@@ -358,10 +452,16 @@ def main():
     parser.add_argument("--eval-interval", type=int, default=50)
     parser.add_argument("--checkpoint-interval", type=int, default=250)
     args = parser.parse_args()
+    phase_lr_comparison = args.action in ("train-phase-lr-comparison", "report-phase-lr-comparison")
+    if args.comparison_wavefronts is not None and not phase_lr_comparison:
+        parser.error("--comparison-wavefronts applies to the phase learning-rate comparison actions")
     if args.train_wavefronts is not None and args.action != "train":
         parser.error("--train-wavefronts applies to the train action")
     if args.steps is not None and args.action != "train":
         parser.error("--steps applies to the train action")
+    if args.lr_schedule is not None and args.action != "train":
+        parser.error("--lr-schedule applies to the train action")
+    args.lr_schedule = args.lr_schedule or "fixed"
     if args.train_wavefronts is None:
         args.train_wavefronts = DEFAULT_TRAIN_WAVEFRONTS
     if args.steps is None:
@@ -369,6 +469,8 @@ def main():
     if args.action == "train":
         if args.steps < 1:
             parser.error("--steps must be positive")
+        if args.lr_schedule == "step" and args.steps < 4:
+            parser.error("The step schedule requires at least four updates")
         if args.train_wavefronts < 2:
             parser.error("--train-wavefronts must be at least 2")
         if "product" in (args.loss or LOSSES) and args.train_wavefronts % 2:
@@ -379,14 +481,86 @@ def main():
         parser.error("Specify the output directory")
     if args.action == "plot":
         return plot(args.output)
+    if args.action == "plot-wavefront-sweep":
+        return plot_wavefront_sweep(args.output)
+    if args.action == "report-full-wavefront-sweep":
+        return report_full_wavefront_sweep(args.output)
+    if args.action == "report-phase-lr-comparison":
+        return run_phase_lr_comparison(args, train=False)
     full = args.action == "train-full"
+    full_sweep = args.action == "train-full-wavefront-sweep"
     if full and (args.case or args.loss):
         parser.error("train-full selects all tiles and MSE; omit --case and --loss")
+    if full_sweep and (args.case or args.loss):
+        parser.error("train-full-wavefront-sweep selects all tiles and MSE; omit --case and --loss")
+    if (args.action == "train-wavefront-sweep" or phase_lr_comparison) and (args.case or args.loss):
+        parser.error(f"{args.action} selects phase_only and u; omit --case and --loss")
     if args.device.type != "cuda" or not torch.cuda.is_available():
         parser.error("Full training requires CUDA; use validate --device cpu for a CPU check")
     if min(args.fft_batch, args.wave_batch, args.amplitude_batch, args.eval_batch,
            args.eval_interval, args.checkpoint_interval) < 1:
         parser.error("All batch sizes and intervals must be positive")
+    if args.action == "train-wavefront-sweep":
+        for wavefronts, budget in WAVEFRONT_SWEEP.items():
+            run = argparse.Namespace(**vars(args))
+            run.output = args.output / f"m{wavefronts}_{budget}"
+            run.train_wavefronts, run.steps = wavefronts, budget
+            run.case, run.loss, run.lr_schedule = ["phase_only"], ["u"], "cosine"
+            run_training(run, full=False, write_plots=False)
+        return plot_wavefront_sweep(args.output)
+    if full_sweep:
+        for wavefronts, budget in FULL_WAVEFRONT_SWEEP.items():
+            for schedule in LR_SCHEDULES:
+                run = argparse.Namespace(**vars(args))
+                run.output = args.output / f"m{wavefronts}_{budget}" / schedule
+                run.train_wavefronts, run.steps, run.lr_schedule = wavefronts, budget, schedule
+                print(f"All tiles: M={wavefronts}, {schedule}, {budget} updates", flush=True)
+                run_training(run, full=True, write_plots=False)
+        return report_full_wavefront_sweep(args.output)
+    if phase_lr_comparison:
+        return run_phase_lr_comparison(args, train=True)
+    if full:
+        args.steps, args.train_wavefronts = FULL_UPDATES, FULL_WAVEFRONTS
+    return run_training(args, full=full)
+
+
+def report_full_wavefront_sweep(output):
+    from example_inc.report_full_shifted_wavefronts import report
+
+    report(output, FULL_WAVEFRONT_SWEEP, LR_SCHEDULES)
+
+
+def run_phase_lr_comparison(args, *, train):
+    wavefronts = args.comparison_wavefronts or [PHASE_LR_WAVEFRONTS]
+    for waves in dict.fromkeys(wavefronts):
+        steps = WAVEFRONT_SWEEP[waves]
+        output = args.output if args.comparison_wavefronts is None else args.output / f"m{waves}_{steps}"
+        if train:
+            for schedule in PHASE_LR_TRIALS:
+                run = argparse.Namespace(**vars(args))
+                run.output = output / schedule
+                run.train_wavefronts, run.steps = waves, steps
+                run.case, run.loss, run.lr_schedule = ["phase_only"], ["u"], schedule
+                print(f"Phase 4/16: M={waves}, {schedule}, {steps} updates", flush=True)
+                run_training(run, full=False, write_plots=False)
+        report_phase_lr_comparison(output, waves)
+
+
+def report_phase_lr_comparison(output, waves):
+    from example_inc.report_phase_lr_comparison import report
+
+    steps = WAVEFRONT_SWEEP[waves]
+    historical = ROOT / "outputs_inc"
+    baseline = {
+        "fixed": historical / "phase4_u_wavefront_sweep" / f"m{waves}_{steps}",
+        "cosine": historical / "phase4_u_wavefront_sweep_cosine" / f"m{waves}_{steps}",
+    }
+    if waves == 100:
+        baseline["fixed"] = historical / "2026-12-07_shifted_thinning_8000"
+    report(output, {**baseline, **{schedule: output / schedule for schedule in PHASE_LR_TRIALS}}, waves, steps)
+
+
+def run_training(args, *, full, write_plots=True):
     import fcntl
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / ".run.lock").open("a") as lock:
@@ -396,14 +570,17 @@ def main():
             300, 256, torch.Generator(device=args.device).manual_seed(SEEDS["evaluation"]), args.device)
         if full:
             train_case(args, "full", "mse", target, evaluation,
-                       budget=FULL_UPDATES, wavefronts=FULL_WAVEFRONTS)
+                       budget=args.steps, wavefronts=args.train_wavefronts,
+                       lr_schedule=args.lr_schedule)
         else:
             for case in dict.fromkeys(args.case or CASES):
                 for name in dict.fromkeys(args.loss or LOSSES):
                     train_case(args, case, name, target, evaluation,
-                               budget=args.steps, wavefronts=args.train_wavefronts)
+                               budget=args.steps, wavefronts=args.train_wavefronts,
+                               lr_schedule=args.lr_schedule)
                     torch.cuda.empty_cache()
-        plot(args.output)
+        if write_plots:
+            plot(args.output)
 
 
 if __name__ == "__main__":
