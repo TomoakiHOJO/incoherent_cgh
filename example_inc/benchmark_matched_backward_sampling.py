@@ -1,0 +1,400 @@
+"""Matched aligned-patch CUDA benchmark for Experiment 3 (backward-only phase-tile sampling).
+
+Uses the frozen 2026-11-30 matched-native-RNG source so memory and wall-time
+measurements are directly comparable with benchmark_matched_thinning.py.
+"""
+import argparse
+from dataclasses import asdict
+import gc
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import random
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+
+from benchmark_matched_asm_memory_20261130 import ENTRY, REFERENCE, REPO, verify_file
+
+FROZEN = REFERENCE / "source"
+MANIFEST = REFERENCE / "source_manifest.json"
+sys.path.insert(0, str(FROZEN))
+
+from optics.asm_memory_comparison import ComparisonConfig, MatchedIncoherentComparison
+from optics._tile_adjoint_fft import TileAdjointFFT
+from optics.image_utils import TargetRows
+from optics.tile_support import window_at
+
+MASK_SEED = 46
+CONDITIONS = ("full_backward", "sampled_backward")
+
+
+class MatchedBackwardSampling(MatchedIncoherentComparison):
+    """Full-tile forward MSE with backward restricted to k_p randomly sampled phase tiles."""
+
+    def __init__(self, config, device, keep_backward):
+        super().__init__(config, "shifted_gpu", device)
+        total = len(self.origins)
+        if not isinstance(keep_backward, int) or isinstance(keep_backward, bool) or not 1 <= keep_backward <= total:
+            raise ValueError(f"keep_backward must be an integer in [1, {total}]")
+        self.keep_backward = keep_backward
+        self.backward_gain = total / keep_backward
+        self.reset_masks()
+
+    def reset_masks(self):
+        self.mask_rng = random.Random(MASK_SEED)
+
+    def source(self, generator):
+        source = super().source(generator)
+        # Match study_phase_tile_proposals.py: draw one k_p-of-K phase mask per update.
+        source.backward_phase_origins = tuple(sorted(self.mask_rng.sample(self.origins, self.keep_backward)))
+        return source
+
+    @torch.no_grad()
+    def backward(self, source, origin, residual):
+        self._observations(origin)
+        if self.state.stage != "accumulating":
+            raise RuntimeError("Call forward to start this iteration before backward")
+        if origin is None:
+            raise ValueError("Use one aligned observation patch")
+
+        selected = set(source.backward_phase_origins)
+        self.stream.patches["Z1"] = origin
+        screen = self.stages[1]
+        zh = self.stages[0]
+        scale = (2.0 / len(source)) * self.backward_gain
+        for (wave,) in source.batches(1, self.device):
+            output = self.stream._output_field(self.state.amplitude, self.state.phase, wave, screen, origin)
+            output.mul_(residual).mul_(scale)
+            for phase_origin, window in self.stream._inputs(screen, origin):
+                if phase_origin not in selected:
+                    continue
+                grad = screen.tile_pair(output, phase_origin, origin, adjoint=True)
+                field = self.stream._phase_input(self.state.amplitude, wave, phase_origin)
+                modulation = torch.exp(1j * self.state.phase[window])
+                field.mul_(modulation)
+                field.imag.neg_()
+                field.mul_(grad)
+                self.state.add(1, window, field.imag)
+                del field
+                modulation.imag.neg_()
+                grad.mul_(modulation)
+                del modulation
+                for input_origin, input_window in self.stream._inputs(zh, phase_origin):
+                    contribution = zh.tile_pair(grad, input_origin, phase_origin, adjoint=True)
+                    contribution.imag.neg_()
+                    contribution.mul_(wave[input_window])
+                    self.state.add(0, input_window, contribution.real)
+                    del contribution
+                del grad
+            del output, wave
+        self.state.finish_gradients()
+
+
+def load_source(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def provenance():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    for path, expected in manifest["sha256"].items():
+        verify_file(FROZEN / path, expected)
+    verify_file(REPO / manifest["target"], manifest["target_sha256"])
+    paths = (Path(__file__), Path(__file__).with_name("benchmark_matched_asm_memory_20261130.py"))
+    return dict(frozen_source=manifest, extension_sha256={
+        str(path.relative_to(REPO)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths})
+
+
+def write_json(path, result):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def reference_metadata(args, reference, directory):
+    manifest = reference["frozen_source"]
+    root = Path(directory)
+    for path in (*manifest["sha256"], manifest["target"]):
+        staged = root / path
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        original = REPO / path if path == manifest["target"] else FROZEN / path
+        staged.symlink_to(original)
+    frozen = load_source(root / ENTRY, "_matched_20261130")
+    frozen.ROOT = root
+    frozen.command = lambda *command: subprocess.check_output(command, cwd=REPO, text=True).strip()
+    info = frozen.metadata(SimpleNamespace(warmups=args.warmups, updates=args.updates,
+                                           coherent=False, observation="patch", paired=False,
+                                           no_skip=False, audit=False))
+    info["checkout"] = {key: info.pop(key) for key in ("git", "branch", "git_status")}
+    info["git"] = manifest["commit"]
+    return info
+
+
+def new_model(config, condition, device, backward_tiles):
+    if condition == "full_backward":
+        return MatchedIncoherentComparison(config, "shifted_gpu", device)
+    return MatchedBackwardSampling(config, device, backward_tiles)
+
+
+def run_condition(args, condition, reference, output):
+    if not torch.cuda.is_available() or TileAdjointFFT.backend("cuda") != "cufft_in_place":
+        raise RuntimeError("Use WSL2 CUDA and the frozen in-place cuFFT backend")
+    torch.set_num_threads(2)
+    config = ComparisonConfig(*args.case, wavefronts=args.wavefronts)
+    total_tiles = (config.size // config.tile) ** 2
+    keep_backward = total_tiles if condition == "full_backward" else args.backward_tiles
+    with TemporaryDirectory(prefix="matched-backward-source-") as temporary:
+        metadata = reference_metadata(args, reference, temporary)
+    metadata["mask_seed"] = MASK_SEED if condition == "sampled_backward" else None
+    metadata["stage_timing"] = "Synchronized wall time. Overall wall time includes seed/mask and origin draws."
+    metadata["cuda_peak_scope"] = "PyTorch allocated/reserved after warmup; excludes CUDA context and driver allocations."
+    torch.cuda.reset_peak_memory_stats()
+    model = new_model(config, condition, "cuda", args.backward_tiles)
+    target = TargetRows(REPO / reference["frozen_source"]["target"], config.size)
+    model.state.initialize(target, seed=config.phase_seed)
+    model.prepare()
+    initialization_peak = torch.cuda.max_memory_allocated()
+
+    def sequence():
+        wave_rng = torch.Generator().manual_seed(config.noise_seed)
+        patch_rng = random.Random(config.patch_seed)
+        side = config.size // config.tile
+        while True:
+            yield model.source(wave_rng), (patch_rng.randrange(side) * config.tile,
+                                           patch_rng.randrange(side) * config.tile)
+
+    updates = sequence()
+    for _ in range(args.warmups):
+        source, origin = next(updates)
+        loss, residual = model.forward(source, origin)
+        model.backward(source, origin, residual)
+        model.state.update_moments()
+        model.state.update_parameters()
+        del loss, residual, source
+    model.state.initialize(target, seed=config.phase_seed)
+    if isinstance(model, MatchedBackwardSampling):
+        model.reset_masks()
+    del target
+    gc.collect()
+    torch.cuda.synchronize()
+    updates = sequence()
+
+    resident = [dict(name=name, shape=list(value.shape), dtype=str(value.dtype),
+                     storage_bytes=value.untyped_storage().nbytes())
+                for name, value in model.resident_tensors().items()]
+    common = model.state.logical_bytes
+    t = config.tile
+    baseline = torch.cuda.memory_allocated()
+    result = dict(
+        condition=condition, method="shifted_gpu", config=asdict(config), metadata=metadata,
+        total_tiles=total_tiles, forward_phase_tiles=total_tiles, backward_phase_tiles=keep_backward,
+        backward_gain=total_tiles / keep_backward, loss="mean intensity MSE",
+        execution_layout=dict(propagation="shifted tiles on both stages", random_generation_region=t,
+                              observation="grid-aligned patch", observation_side=t,
+                              adam_side=t, precision="complex64 propagation, float32 mean MSE"),
+        initialization_peak_bytes=initialization_peak, resident_arrays=resident,
+        common_gpu_logical_bytes=common, baseline_allocated_bytes=baseline,
+        baseline_reserved_bytes=torch.cuda.memory_reserved(),
+        fft_work_arrays=dict(shape=[2 * t, 2 * t], dtype="complex64", bytes_each=(2 * t) ** 2 * 8,
+                             note="Transient per tile pair; transfer/convolution arrays are reused by the adjoint"),
+        fft_plans=[dict(stage=label, workspace_bytes=list(stage.fft.workspace_sizes),
+                        workspace_dtype="uint8", workspace_shapes=[[n] for n in stage.fft.workspace_sizes])
+                   for label, stage in zip(("Zh", "Z1"), model.stages)],
+        objective_buffers=[
+            dict(name="mean_then_MSE_residual", shape=[t, t], dtype="float32", theoretical_bytes=t * t * 4),
+        ],
+        replay=(
+            "Full-tile forward MSE; backward recomputes the full-tile output field per wave and "
+            f"applies adjoints on {keep_backward} of {total_tiles} phase tiles (scaled by {total_tiles / keep_backward:g})."
+        ),
+        buffer_accounting="Logical array capacities and cuFFT workspace; peaks are allocator measurements.",
+        iterations=[],
+    )
+    for iteration in range(args.updates):
+        stages = {}
+
+        def measure(name, fn, *values):
+            torch.cuda.reset_peak_memory_stats()
+            started = time.perf_counter()
+            answer = fn(*values)
+            torch.cuda.synchronize()
+            stages[name] = dict(wall_ms=(time.perf_counter() - started) * 1e3,
+                                peak_allocated_bytes=torch.cuda.max_memory_allocated(),
+                                peak_reserved_bytes=torch.cuda.max_memory_reserved())
+            return answer
+
+        torch.cuda.synchronize()
+        started = time.perf_counter()
+        source, origin = measure("sampling", next, updates)
+        loss, residual = measure("forward", model.forward, source, origin)
+        measure("recompute_backward", model.backward, source, origin, residual)
+        del residual
+        measure("moments", model.state.update_moments)
+        measure("parameters", model.state.update_parameters)
+        elapsed = (time.perf_counter() - started) * 1e3
+        row = dict(iteration=iteration + 1, origin=list(origin), loss=loss.item(), stages=stages,
+                   wall_ms=elapsed, adam_ms=stages["moments"]["wall_ms"] + stages["parameters"]["wall_ms"],
+                   peak_allocated_bytes=max(stage["peak_allocated_bytes"] for stage in stages.values()),
+                   peak_reserved_bytes=max(stage["peak_reserved_bytes"] for stage in stages.values()),
+                   full_grid_support=model.skip_statistics(origin))
+        result["iterations"].append(row)
+        del source, loss
+        print(condition, iteration + 1, "wall ms", round(elapsed, 1), flush=True)
+    write_json(output, result)
+
+
+def autograd_reference(model, waves, amplitude, phase, target_patch, origin, selected_origins=None):
+    """Direct autograd check matching full-tile forward MSE and masked backward adjoints."""
+    zh, z1 = model.stages
+    t = model.config.tile
+    p = (zh.fft_size - t) // 2
+    crop = zh.crop
+
+    def propagate_pair(field, stage, src_origin, dst_origin):
+        h = stage._transfer((dst_origin[0] - src_origin[0], dst_origin[1] - src_origin[1]), field)
+        padded = torch.nn.functional.pad(field, (p, p, p, p))
+        return torch.fft.ifft2(torch.fft.fft2(padded) * h)[..., *crop]
+
+    selected = set(model.origins) if selected_origins is None else set(selected_origins)
+    gain = len(model.origins) / len(selected)
+
+    outputs = []
+    for wave in waves:
+        out = torch.zeros((t, t), dtype=torch.complex64, device=waves.device)
+        for p_origin, p_win in model.stream._inputs(z1, origin):
+            v = torch.zeros((t, t), dtype=torch.complex64, device=waves.device)
+            for a_origin, a_win in model.stream._inputs(zh, p_origin):
+                v = v + propagate_pair(wave[a_win] * amplitude[a_win], zh, a_origin, p_origin)
+            mod = v * torch.exp(1j * phase[p_win])
+            if p_origin not in selected:
+                mod = mod.detach()
+            else:
+                # Forward value stays exact; backward gradient is scaled by gain.
+                mod = mod.detach() + gain * (mod - mod.detach())
+            out = out + propagate_pair(mod, z1, p_origin, origin)
+        outputs.append(out)
+    mean = torch.stack([o.abs().square() for o in outputs]).mean(0)
+    loss = (mean - target_patch).square().mean()
+    grad_a, grad_p = torch.autograd.grad(loss, (amplitude, phase))
+    return loss, grad_a, grad_p
+
+
+def validate(device):
+    torch.set_num_threads(2)
+    if torch.device(device).type == "cuda" and TileAdjointFFT.backend(device) != "cufft_in_place":
+        raise RuntimeError("CUDA validation requires the original in-place cuFFT backend")
+    config = ComparisonConfig(64, 16, wavefronts=4, zh=.013, z1=.016, mask_delta_pixels=4.)
+    rng = np.random.default_rng(20)
+    target = rng.uniform(0., 1., (config.size, config.size)).astype(np.float32)
+    origin = (16, 16)
+    win = window_at(origin, config.tile)
+    for condition, keep in (("full_backward", 16), ("sampled_backward", 4)):
+        model = new_model(config, condition, device, keep)
+        model.state.initialize(target, seed=config.phase_seed)
+        model.prepare()
+        generator = torch.Generator().manual_seed(config.noise_seed)
+        source = model.source(generator)
+        waves = torch.stack([
+            wave[(slice(0, config.size), slice(0, config.size))]
+            for (wave,) in source.batches(1, device)
+        ])
+        a, p = (model.state.arrays[key].clone().requires_grad_() for key in ("amplitude", "phase"))
+        target_patch = model.state.read("target", win)
+        selected = getattr(source, "backward_phase_origins", None)
+        loss_ref, grad_a, grad_p = autograd_reference(model, waves, a, p, target_patch, origin, selected)
+
+        loss, residual = model.forward(source, origin)
+        model.backward(source, origin, residual)
+        errors = {}
+        for name, left, right in (
+            ("loss", loss, loss_ref),
+            ("amplitude_grad", model.state.arrays["grad_a"], grad_a),
+            ("phase_grad", model.state.arrays["grad_theta"], grad_p),
+        ):
+            torch.testing.assert_close(left, right, atol=1e-5, rtol=2e-3)
+            errors[name] = float((left - right).abs().max().detach())
+        if selected is not None:
+            # Verify unselected phase tiles have exact zero gradient.
+            sel_set = set(selected)
+            for p_origin in model.origins:
+                if p_origin not in sel_set:
+                    assert float(model.state.arrays["grad_theta"][window_at(p_origin, config.tile)].abs().max()) == 0.0
+        model.state.update_moments()
+        model.state.update_parameters()
+        assert model.state.iteration == 1
+        if isinstance(model, MatchedBackwardSampling):
+            model.reset_masks()
+            replay = model.source(torch.Generator().manual_seed(config.noise_seed))
+            assert replay.backward_phase_origins == source.backward_phase_origins
+        print(condition, "max |error|:", errors, flush=True)
+    print("Validation passed for full_backward and sampled_backward.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("run", "validate"))
+    parser.add_argument("output", type=Path, nargs="?")
+    parser.add_argument("--device", default="cuda", choices=("cuda", "cpu"), help="Validation device")
+    parser.add_argument("--case", type=int, nargs=2, metavar=("N", "T"), default=[256, 64])
+    parser.add_argument("--condition", choices=CONDITIONS, action="append")
+    parser.add_argument("--backward-tiles", type=int, default=4,
+                        help="Number of phase tiles used in sampled_backward (default: 4)")
+    parser.add_argument("--wavefronts", type=int, default=40,
+                        help="Wavefronts per update (default: 40, matching Experiment 3)")
+    parser.add_argument("--warmups", type=int, default=1)
+    parser.add_argument("--updates", type=int, default=3)
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    reference = provenance()
+    if args.action == "validate":
+        return validate(args.device)
+    if args.output is None or args.case[0] % args.case[1] != 0 or args.case[1] < 1:
+        parser.error("Specify an output directory and valid N, T with T dividing N")
+    total_tiles = (args.case[0] // args.case[1]) ** 2
+    if not 1 <= args.backward_tiles <= total_tiles:
+        parser.error(f"--backward-tiles must be in [1, {total_tiles}]")
+    if args.wavefronts < 1 or args.warmups < 0 or args.updates < 1:
+        parser.error("Need positive wavefronts/updates and nonnegative warmups")
+
+    args.output = args.output.resolve()
+    if args.worker:
+        return run_condition(args, args.condition[0], reference, args.output)
+
+    import fcntl
+    args.output.mkdir(parents=True, exist_ok=True)
+    with (args.output / ".run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        config = dict(reference, case=args.case, backward_tiles=args.backward_tiles,
+                      wavefronts=args.wavefronts, warmups=args.warmups, updates=args.updates,
+                      region=None, observation="patch")
+        run_config = args.output / "config.json"
+        if run_config.exists() and json.loads(run_config.read_text(encoding="utf-8")) != config:
+            raise ValueError("Benchmark settings or source changed. Use a new output directory.")
+        write_json(run_config, config)
+        for condition in dict.fromkeys(args.condition or CONDITIONS):
+            path = args.output / f"{condition}.json"
+            if not path.exists():
+                subprocess.run([sys.executable, str(Path(__file__).resolve()), "run", str(path),
+                                "--worker", "--condition", condition, "--case", *map(str, args.case),
+                                "--backward-tiles", str(args.backward_tiles),
+                                "--wavefronts", str(args.wavefronts), "--warmups", str(args.warmups),
+                                "--updates", str(args.updates)], check=True, cwd=REPO)
+            results = [json.loads(entry.read_text(encoding="utf-8")) for name in CONDITIONS
+                       if (entry := args.output / f"{name}.json").is_file()]
+            origins = [[row["origin"] for row in result["iterations"]] for result in results]
+            if any(sequence != origins[0] for sequence in origins[1:]):
+                raise RuntimeError("Measured patch sequences differ across conditions")
+            write_json(args.output / "comparison.json", results)
+
+
+if __name__ == "__main__":
+    main()
