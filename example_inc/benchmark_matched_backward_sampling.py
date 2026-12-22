@@ -1,7 +1,10 @@
 """Matched full-screen CUDA benchmark for Experiment 3 (backward-only phase-tile sampling).
 
-Uses the frozen 2026-11-30 matched-native-RNG source so memory and wall-time
-measurements are directly comparable with benchmark_matched_asm_memory_20261130.py.
+Uses the frozen 2026-11-30 matched-native-RNG source. Processes one screen tile
+at a time in a fused forward-then-backward loop so only a single T×T tile
+residual is ever held (no N×N residual buffer) while performing two full
+forward passes per update (one for the tile mean/residual, one to recompute
+U_m per wave in backward).
 """
 import argparse
 from dataclasses import asdict
@@ -36,7 +39,7 @@ CONDITIONS = ("full_backward", "sampled_backward")
 
 
 class MatchedBackwardSampling(MatchedIncoherentComparison):
-    """Full-tile forward MSE with backward restricted to k_p randomly sampled phase tiles."""
+    """Full-screen MSE fused per screen tile (T×T residual only; two forward passes)."""
 
     def __init__(self, config, device, keep_backward):
         super().__init__(config, "shifted_gpu", device)
@@ -52,31 +55,52 @@ class MatchedBackwardSampling(MatchedIncoherentComparison):
 
     def source(self, generator):
         source = super().source(generator)
-        # Match study_phase_tile_proposals.py: draw one k_p-of-K phase mask per update.
-        source.backward_phase_origins = tuple(sorted(self.mask_rng.sample(self.origins, self.keep_backward)))
+        if self.keep_backward == len(self.origins):
+            source.backward_phase_origins = self.origins
+        else:
+            # Match study_phase_tile_proposals.py: draw one k_p-of-K phase mask per update.
+            source.backward_phase_origins = tuple(sorted(self.mask_rng.sample(self.origins, self.keep_backward)))
         return source
 
     @torch.no_grad()
-    def backward(self, source, origin, residual):
-        self._observations(origin)
-        if self.state.stage != "accumulating":
-            raise RuntimeError("Call forward to start this iteration before backward")
-        n = self.config.size
-        selected = set(source.backward_phase_origins)
+    def forward_and_backward(self, source, origin=None, *, timed=False):
+        """Fuse per-screen-tile forward and backward with only a T×T residual buffer."""
+        observations = self._observations(origin)
+        self.state.begin_gradients()
+        n, t = self.config.size, self.config.tile
+        pixels = n * n if origin is None else t * t
+        count = len(source)
+        selected = None if self.keep_backward == len(self.origins) else set(source.backward_phase_origins)
         screen = self.stages[1]
         zh = self.stages[0]
-        scale = (2.0 / len(source)) * self.backward_gain
-        for position in self._observations(origin):
-            if origin is None:
-                _, patch_residual = self._loss(self._shifted_mean(source, position), position, n * n)
-            else:
-                patch_residual = residual
+        scale = (2.0 / count) * self.backward_gain
+
+        loss = torch.zeros((), device=self.device)
+        fwd_ms = bwd_ms = 0.0
+        fwd_peak_alloc = fwd_peak_res = 0
+        bwd_peak_alloc = bwd_peak_res = 0
+
+        for position in observations:
+            if timed:
+                torch.cuda.synchronize()
+                torch.cuda.reset_peak_memory_stats()
+                t0 = time.perf_counter()
+            value, patch_residual = self._loss(self._shifted_mean(source, position), position, pixels)
+            loss.add_(value)
+            if timed:
+                torch.cuda.synchronize()
+                fwd_ms += (time.perf_counter() - t0) * 1e3
+                fwd_peak_alloc = max(fwd_peak_alloc, torch.cuda.max_memory_allocated())
+                fwd_peak_res = max(fwd_peak_res, torch.cuda.max_memory_reserved())
+                torch.cuda.reset_peak_memory_stats()
+                t1 = time.perf_counter()
+
             self.stream.patches["Z1"] = position
             for (wave,) in source.batches(1, self.device):
                 output = self.stream._output_field(self.state.amplitude, self.state.phase, wave, screen, position)
                 output.mul_(patch_residual).mul_(scale)
                 for phase_origin, window in self.stream._inputs(screen, position):
-                    if phase_origin not in selected:
+                    if selected is not None and phase_origin not in selected:
                         continue
                     grad = screen.tile_pair(output, phase_origin, position, adjoint=True)
                     field = self.stream._phase_input(self.state.amplitude, wave, phase_origin)
@@ -97,9 +121,21 @@ class MatchedBackwardSampling(MatchedIncoherentComparison):
                         del contribution
                     del grad
                 del output, wave
-            if origin is None:
-                del patch_residual
+            del patch_residual
+            if timed:
+                torch.cuda.synchronize()
+                bwd_ms += (time.perf_counter() - t1) * 1e3
+                bwd_peak_alloc = max(bwd_peak_alloc, torch.cuda.max_memory_allocated())
+                bwd_peak_res = max(bwd_peak_res, torch.cuda.max_memory_reserved())
+
         self.state.finish_gradients()
+        if not timed:
+            return loss
+        return (
+            loss,
+            dict(wall_ms=fwd_ms, peak_allocated_bytes=fwd_peak_alloc, peak_reserved_bytes=fwd_peak_res),
+            dict(wall_ms=bwd_ms, peak_allocated_bytes=bwd_peak_alloc, peak_reserved_bytes=bwd_peak_res),
+        )
 
 
 def load_source(path, name):
@@ -145,9 +181,9 @@ def reference_metadata(args, reference, directory):
 
 
 def new_model(config, condition, device, backward_tiles):
-    if condition == "full_backward":
-        return MatchedIncoherentComparison(config, "shifted_gpu", device)
-    return MatchedBackwardSampling(config, device, backward_tiles)
+    total_tiles = (config.size // config.tile) ** 2
+    keep = total_tiles if condition == "full_backward" else backward_tiles
+    return MatchedBackwardSampling(config, device, keep)
 
 
 def run_condition(args, condition, reference, output):
@@ -160,7 +196,7 @@ def run_condition(args, condition, reference, output):
     with TemporaryDirectory(prefix="matched-backward-source-") as temporary:
         metadata = reference_metadata(args, reference, temporary)
     metadata["mask_seed"] = MASK_SEED if condition == "sampled_backward" else None
-    metadata["stage_timing"] = "Synchronized wall time. Overall wall time includes seed/mask draw."
+    metadata["stage_timing"] = "Synchronized wall time accumulated per screen tile across fused forward/backward."
     metadata["cuda_peak_scope"] = "PyTorch allocated/reserved after warmup; excludes CUDA context and driver allocations."
     torch.cuda.reset_peak_memory_stats()
     model = new_model(config, condition, "cuda", args.backward_tiles)
@@ -172,19 +208,17 @@ def run_condition(args, condition, reference, output):
     def sequence():
         wave_rng = torch.Generator().manual_seed(config.noise_seed)
         while True:
-            yield model.source(wave_rng), None
+            yield model.source(wave_rng)
 
     updates = sequence()
     for _ in range(args.warmups):
-        source, origin = next(updates)
-        loss, residual = model.forward(source, origin)
-        model.backward(source, origin, residual)
+        source = next(updates)
+        loss = model.forward_and_backward(source, None, timed=False)
         model.state.update_moments()
         model.state.update_parameters()
-        del loss, residual, source
+        del loss, source
     model.state.initialize(target, seed=config.phase_seed)
-    if isinstance(model, MatchedBackwardSampling):
-        model.reset_masks()
+    model.reset_masks()
     del target
     gc.collect()
     torch.cuda.synchronize()
@@ -213,12 +247,12 @@ def run_condition(args, condition, reference, output):
                    for label, stage in zip(("Zh", "Z1"), model.stages)],
         objective_buffers=[
             dict(name="mean_then_MSE_residual", shape=[t, t], dtype="float32", theoretical_bytes=t * t * 4,
-                 note="Regenerated per output tile in backward; no full-screen residual is retained"),
+                 note="Fused per screen tile; no N×N residual is allocated and no second residual pass occurs"),
         ],
         replay=(
-            "Full-screen full-tile forward MSE (no N×N residual retained); backward regenerates each output tile's "
-            "residual and full-tile output field per wave, applying adjoints on "
-            f"{keep_backward} of {total_tiles} phase tiles (scaled by {total_tiles / keep_backward:g})."
+            "Full-screen MSE fused per screen tile (only a T×T tile residual is held; no N×N residual); "
+            "backward recomputes the full-tile output field per wave (2 full forward passes total) and applies "
+            f"adjoints on {keep_backward} of {total_tiles} phase tiles (scaled by {total_tiles / keep_backward:g})."
         ),
         buffer_accounting="Logical array capacities and cuFFT workspace; peaks are allocator measurements.",
         iterations=[],
@@ -238,10 +272,10 @@ def run_condition(args, condition, reference, output):
 
         torch.cuda.synchronize()
         started = time.perf_counter()
-        source, origin = measure("sampling", next, updates)
-        loss, residual = measure("forward", model.forward, source, origin)
-        measure("recompute_backward", model.backward, source, origin, residual)
-        del residual
+        source = measure("sampling", next, updates)
+        loss, fwd_stage, bwd_stage = model.forward_and_backward(source, None, timed=True)
+        stages["forward"] = fwd_stage
+        stages["recompute_backward"] = bwd_stage
         measure("moments", model.state.update_moments)
         measure("parameters", model.state.update_parameters)
         elapsed = (time.perf_counter() - started) * 1e3
@@ -249,7 +283,7 @@ def run_condition(args, condition, reference, output):
                    wall_ms=elapsed, adam_ms=stages["moments"]["wall_ms"] + stages["parameters"]["wall_ms"],
                    peak_allocated_bytes=max(stage["peak_allocated_bytes"] for stage in stages.values()),
                    peak_reserved_bytes=max(stage["peak_reserved_bytes"] for stage in stages.values()),
-                   full_grid_support=model.skip_statistics(origin))
+                   full_grid_support=model.skip_statistics(None))
         result["iterations"].append(row)
         del source, loss
         print(condition, iteration + 1, "wall ms", round(elapsed, 1), flush=True)
@@ -284,7 +318,6 @@ def autograd_reference(model, waves, amplitude, phase, target_full, selected_ori
                 if p_origin not in selected:
                     mod = mod.detach()
                 else:
-                    # Forward value stays exact; backward gradient is scaled by gain.
                     mod = mod.detach() + gain * (mod - mod.detach())
                 out = out + propagate_pair(mod, z1, p_origin, screen_origin)
             outputs.append(out)
@@ -313,12 +346,10 @@ def validate(device):
         ])
         a, p = (model.state.arrays[key].clone().requires_grad_() for key in ("amplitude", "phase"))
         target_full = model.state.arrays["target"]
-        selected = getattr(source, "backward_phase_origins", None)
+        selected = source.backward_phase_origins
         loss_ref, grad_a, grad_p = autograd_reference(model, waves, a, p, target_full, selected)
 
-        loss, residual = model.forward(source, None)
-        assert residual is None
-        model.backward(source, None, residual)
+        loss = model.forward_and_backward(source, None, timed=False)
         errors = {}
         for name, left, right in (
             ("loss", loss, loss_ref),
@@ -327,8 +358,7 @@ def validate(device):
         ):
             torch.testing.assert_close(left, right, atol=1e-5, rtol=2e-3)
             errors[name] = float((left - right).abs().max().detach())
-        if selected is not None:
-            # Verify unselected phase tiles have exact zero gradient.
+        if condition == "sampled_backward":
             sel_set = set(selected)
             for p_origin in model.origins:
                 if p_origin not in sel_set:
@@ -336,12 +366,11 @@ def validate(device):
         model.state.update_moments()
         model.state.update_parameters()
         assert model.state.iteration == 1
-        if isinstance(model, MatchedBackwardSampling):
-            model.reset_masks()
-            replay = model.source(torch.Generator().manual_seed(config.noise_seed))
-            assert replay.backward_phase_origins == source.backward_phase_origins
+        model.reset_masks()
+        replay = model.source(torch.Generator().manual_seed(config.noise_seed))
+        assert replay.backward_phase_origins == source.backward_phase_origins
         print(condition, "max |error|:", errors, flush=True)
-    print("Validation passed for full_backward and sampled_backward (full screen).")
+    print("Validation passed for full_backward and sampled_backward (fused tile loop, full screen).")
 
 
 def main():
@@ -380,7 +409,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         config = dict(reference, case=args.case, backward_tiles=args.backward_tiles,
                       wavefronts=args.wavefronts, warmups=args.warmups, updates=args.updates,
-                      region=None, observation="full")
+                      region=None, observation="full", fused_tile_loop=True, retain_residual=False)
         run_config = args.output / "config.json"
         if run_config.exists() and json.loads(run_config.read_text(encoding="utf-8")) != config:
             raise ValueError("Benchmark settings or source changed. Use a new output directory.")
@@ -395,9 +424,6 @@ def main():
                                 "--updates", str(args.updates)], check=True, cwd=REPO)
             results = [json.loads(entry.read_text(encoding="utf-8")) for name in CONDITIONS
                        if (entry := args.output / f"{name}.json").is_file()]
-            origins = [[row["origin"] for row in result["iterations"]] for result in results]
-            if any(sequence != origins[0] for sequence in origins[1:]):
-                raise RuntimeError("Measured patch sequences differ across conditions")
             write_json(args.output / "comparison.json", results)
 
 
