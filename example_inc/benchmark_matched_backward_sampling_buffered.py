@@ -1,9 +1,9 @@
-"""Matched full-screen CUDA benchmark for Experiment 3 with an M×T×T output-field buffer.
+"""Matched full-screen CUDA benchmark for Experiment 3 with M-batched (M, T, T) GPU propagation.
 
-Based on benchmark_matched_backward_sampling.py and the frozen 2026-11-30
-matched-native-RNG source. Processes one screen tile at a time and retains all
-M propagated complex output fields in a single (M, T, T) complex64 tensor so
-backward reuses them directly without recomputing _output_field (U_m).
+Uses the frozen 2026-11-30 matched-native-RNG transfer functions and wavefront
+seeds, but propagates all M wavefronts in parallel as batched (M, T, T) tensors
+using batched cuFFT (torch.fft.fft2/ifft2) and fuses forward/backward per
+screen tile so U_m is never recomputed and no M×N×N tensor is ever allocated.
 """
 import argparse
 from dataclasses import asdict
@@ -38,7 +38,7 @@ CONDITIONS = ("full_backward", "sampled_backward")
 
 
 class BufferedMatchedBackwardSampling(MatchedIncoherentComparison):
-    """Full-screen MSE with one reusable (M, T, T) complex64 buffer to avoid U_m recomputation."""
+    """Full-screen MSE with M-batched (M, T, T) parallel propagation and no U_m recomputation."""
 
     def __init__(self, config, device, keep_backward):
         super().__init__(config, "shifted_gpu", device)
@@ -62,13 +62,55 @@ class BufferedMatchedBackwardSampling(MatchedIncoherentComparison):
         return source
 
     @torch.no_grad()
+    def prepare(self):
+        """Warm up base transfer caches and batched (M, 2T, 2T) cuFFT plans."""
+        super().prepare()
+        side = 2 * self.config.tile
+        work = torch.zeros((self.config.wavefronts, side, side), dtype=torch.complex64, device=self.device)
+        torch.fft.fft2(work, out=work)
+        torch.fft.ifft2(work, out=work)
+        del work
+
+    @staticmethod
+    def _wave_tile(waves, window):
+        return torch.stack([wave[window] for wave in waves], dim=0)
+
+    @staticmethod
+    def _batched_tile_pair(fields, stage, src_origin, dst_origin, *, adjoint=False):
+        shift = (dst_origin[0] - src_origin[0], dst_origin[1] - src_origin[1])
+        transfer = stage._transfer(shift, fields)
+        work = fields.new_zeros((fields.shape[0], stage.fft_size, stage.fft_size))
+        work[:, *stage.crop].copy_(fields)
+        torch.fft.fft2(work, out=work)
+        if adjoint:
+            transfer.imag.neg_()
+        work.mul_(transfer)
+        del transfer
+        torch.fft.ifft2(work, out=work)
+        out = work[:, *stage.crop].clone()
+        del work
+        return out
+
+    def _batched_phase_input(self, waves, phase_origin):
+        t = self.config.tile
+        zh = self.stages[0]
+        field = torch.zeros((len(waves), t, t), dtype=torch.complex64, device=self.device)
+        for input_origin, window in self.stream._inputs(zh, phase_origin):
+            input_tile = self._wave_tile(waves, window)
+            input_tile.mul_(self.state.amplitude[window])
+            field.add_(self._batched_tile_pair(input_tile, zh, input_origin, phase_origin))
+            del input_tile
+        return field
+
+    @torch.no_grad()
     def forward_and_backward(self, source, origin=None, *, timed=False):
-        """Fuse per-screen-tile forward and backward using one (M, T, T) output buffer."""
+        """Fuse per-screen-tile forward and backward with M-batched (M, T, T) tensors."""
         observations = self._observations(origin)
         self.state.begin_gradients()
         n, t = self.config.size, self.config.tile
         pixels = n * n if origin is None else t * t
         count = len(source)
+        waves = [wave for (wave,) in source.batches(1, self.device)]
         selected = None if self.keep_backward == len(self.origins) else set(source.backward_phase_origins)
         screen = self.stages[1]
         zh = self.stages[0]
@@ -85,12 +127,13 @@ class BufferedMatchedBackwardSampling(MatchedIncoherentComparison):
                 torch.cuda.synchronize()
                 torch.cuda.reset_peak_memory_stats()
                 t0 = time.perf_counter()
-            mean = torch.zeros((t, t), dtype=torch.float32, device=self.device)
-            for idx, (wave,) in enumerate(source.batches(1, self.device)):
-                out = self.stream._output_field(self.state.amplitude, self.state.phase, wave, screen, position)
-                outputs[idx].copy_(out)
-                mean.add_(out.abs().square_(), alpha=1.0 / count)
-                del out, wave
+            outputs.zero_()
+            for phase_origin, window in self.stream._inputs(screen, position):
+                field = self._batched_phase_input(waves, phase_origin)
+                field.mul_(torch.exp(1j * self.state.phase[window]))
+                outputs.add_(self._batched_tile_pair(field, screen, phase_origin, position))
+                del field
+            mean = (outputs.real.square() + outputs.imag.square()).mean(dim=0)
             value, patch_residual = self._loss(mean, position, pixels)
             loss.add_(value)
             if timed:
@@ -101,40 +144,36 @@ class BufferedMatchedBackwardSampling(MatchedIncoherentComparison):
                 torch.cuda.reset_peak_memory_stats()
                 t1 = time.perf_counter()
 
-            self.stream.patches["Z1"] = position
             outputs.mul_(patch_residual).mul_(scale)
             del patch_residual
-            for idx, (wave,) in enumerate(source.batches(1, self.device)):
-                output = outputs[idx]
-                for phase_origin, window in self.stream._inputs(screen, position):
-                    if selected is not None and phase_origin not in selected:
-                        continue
-                    grad = screen.tile_pair(output, phase_origin, position, adjoint=True)
-                    field = self.stream._phase_input(self.state.amplitude, wave, phase_origin)
-                    modulation = torch.exp(1j * self.state.phase[window])
-                    field.mul_(modulation)
-                    field.imag.neg_()
-                    field.mul_(grad)
-                    self.state.add(1, window, field.imag)
-                    del field
-                    modulation.imag.neg_()
-                    grad.mul_(modulation)
-                    del modulation
-                    for input_origin, input_window in self.stream._inputs(zh, phase_origin):
-                        contribution = zh.tile_pair(grad, input_origin, phase_origin, adjoint=True)
-                        contribution.imag.neg_()
-                        contribution.mul_(wave[input_window])
-                        self.state.add(0, input_window, contribution.real)
-                        del contribution
-                    del grad
-                del wave
+            for phase_origin, window in self.stream._inputs(screen, position):
+                if selected is not None and phase_origin not in selected:
+                    continue
+                grad = self._batched_tile_pair(outputs, screen, phase_origin, position, adjoint=True)
+                field = self._batched_phase_input(waves, phase_origin)
+                modulation = torch.exp(1j * self.state.phase[window])
+                field.mul_(modulation)
+                field.imag.neg_()
+                field.mul_(grad)
+                self.state.add(1, window, field.imag.sum(dim=0))
+                del field
+                modulation.imag.neg_()
+                grad.mul_(modulation)
+                del modulation
+                for input_origin, input_window in self.stream._inputs(zh, phase_origin):
+                    contribution = self._batched_tile_pair(grad, zh, input_origin, phase_origin, adjoint=True)
+                    contribution.imag.neg_()
+                    contribution.mul_(self._wave_tile(waves, input_window))
+                    self.state.add(0, input_window, contribution.real.sum(dim=0))
+                    del contribution
+                del grad
             if timed:
                 torch.cuda.synchronize()
                 bwd_ms += (time.perf_counter() - t1) * 1e3
                 bwd_peak_alloc = max(bwd_peak_alloc, torch.cuda.max_memory_allocated())
                 bwd_peak_res = max(bwd_peak_res, torch.cuda.max_memory_reserved())
 
-        del outputs
+        del outputs, waves
         self.state.finish_gradients()
         if not timed:
             return loss
@@ -203,7 +242,7 @@ def run_condition(args, condition, reference, output):
     with TemporaryDirectory(prefix="matched-backward-buffered-") as temporary:
         metadata = reference_metadata(args, reference, temporary)
     metadata["mask_seed"] = MASK_SEED if condition == "sampled_backward" else None
-    metadata["stage_timing"] = "Synchronized wall time accumulated per screen tile across fused forward/backward."
+    metadata["stage_timing"] = "Synchronized wall time accumulated per screen tile across fused M-batched forward/backward."
     metadata["cuda_peak_scope"] = "PyTorch allocated/reserved after warmup; excludes CUDA context and driver allocations."
     torch.cuda.reset_peak_memory_stats()
     model = new_model(config, condition, "cuda", args.backward_tiles)
@@ -241,15 +280,15 @@ def run_condition(args, condition, reference, output):
         condition=condition, method="shifted_gpu", config=asdict(config), metadata=metadata,
         total_tiles=total_tiles, forward_phase_tiles=total_tiles, backward_phase_tiles=keep_backward,
         backward_gain=total_tiles / keep_backward, loss="mean intensity MSE",
-        execution_layout=dict(propagation="shifted tiles on both stages", random_generation_region=t,
+        execution_layout=dict(propagation="M-batched shifted tiles on both stages", random_generation_region=t,
                               observation="full screen", observation_side=config.size,
                               adam_side=t, precision="complex64 propagation, float32 mean MSE",
                               output_field_buffer=f"{m}x{t}x{t} complex64"),
         initialization_peak_bytes=initialization_peak, resident_arrays=resident,
         common_gpu_logical_bytes=common, baseline_allocated_bytes=baseline,
         baseline_reserved_bytes=torch.cuda.memory_reserved(),
-        fft_work_arrays=dict(shape=[2 * t, 2 * t], dtype="complex64", bytes_each=(2 * t) ** 2 * 8,
-                             note="Transient per tile pair; transfer/convolution arrays are reused by the adjoint"),
+        fft_work_arrays=dict(shape=[m, 2 * t, 2 * t], dtype="complex64", bytes_each=m * (2 * t) ** 2 * 8,
+                             note="Batched across all M wavefronts per tile pair via PyTorch cuFFT"),
         fft_plans=[dict(stage=label, workspace_bytes=list(stage.fft.workspace_sizes),
                         workspace_dtype="uint8", workspace_shapes=[[n] for n in stage.fft.workspace_sizes])
                    for label, stage in zip(("Zh", "Z1"), model.stages)],
@@ -260,8 +299,8 @@ def run_condition(args, condition, reference, output):
             dict(name="mean_then_MSE_residual", shape=[t, t], dtype="float32", theoretical_bytes=t * t * 4),
         ],
         replay=(
-            f"Full-screen MSE fused per screen tile with one ({m}, {t}, {t}) complex64 output buffer "
-            "(no U_m recomputation in backward); applies adjoints on "
+            f"Full-screen MSE fused per screen tile with M-batched ({m}, {t}, {t}) complex64 GPU propagation "
+            "(no U_m recomputation in backward, no M×N×N tensor); applies adjoints on "
             f"{keep_backward} of {total_tiles} phase tiles (scaled by {total_tiles / keep_backward:g})."
         ),
         buffer_accounting="Logical array capacities and cuFFT workspace; peaks are allocator measurements.",
@@ -380,7 +419,7 @@ def validate(device):
         replay = model.source(torch.Generator().manual_seed(config.noise_seed))
         assert replay.backward_phase_origins == source.backward_phase_origins
         print(condition, "max |error|:", errors, flush=True)
-    print("Validation passed for full_backward and sampled_backward (M×T×T buffered, full screen).")
+    print("Validation passed for full_backward and sampled_backward (M-batched, full screen).")
 
 
 def main():
@@ -419,7 +458,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         config = dict(reference, case=args.case, backward_tiles=args.backward_tiles,
                       wavefronts=args.wavefronts, warmups=args.warmups, updates=args.updates,
-                      region=None, observation="full", buffered_output_fields=True)
+                      region=None, observation="full", buffered_output_fields=True,
+                      batched_wavefronts=True)
         run_config = args.output / "config.json"
         if run_config.exists() and json.loads(run_config.read_text(encoding="utf-8")) != config:
             raise ValueError("Benchmark settings or source changed. Use a new output directory.")
