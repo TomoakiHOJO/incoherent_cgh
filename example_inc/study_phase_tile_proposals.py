@@ -9,7 +9,15 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from example_inc.study_shifted_thinning import LEARNING_RATE, REFERENCE, SEEDS, objective, setup, train_case
+from example_inc.study_shifted_thinning import (
+    LEARNING_RATE,
+    LR_SCHEDULES,
+    REFERENCE,
+    SEEDS,
+    objective,
+    setup,
+    train_case,
+)
 from optics.incoherent import random_wavefronts_on_device, screen_mse_terms
 from optics.incoherent_sampling import draw_mask
 from utils.study_io import read, save, write_csv
@@ -33,6 +41,7 @@ DEFAULT_CASES = {
 }
 CASES = {
     **DEFAULT_CASES,
+    "random_pairs_u": ("phase_only", "u"),
     "balanced_pairs_u": ("phase_only", "u"),
     "balanced_shared_u": ("phase_only", "shared_u"),
 }
@@ -100,9 +109,11 @@ def train_variant(args, method):
     run = argparse.Namespace(**vars(args))
     run.output = args.output / method
     run.train_wavefronts = WAVEFRONTS
-    run.lr_schedule = "fixed"
+    run.lr_schedule = getattr(args, "lr_schedule", "fixed")
     run.amplitude_batch = 1
     case, loss_name = CASES[method]
+    run.case = [case]
+    run.loss = [loss_name]
     phase_only = case == "phase_only"
     options = {
         "variant": method,
@@ -114,8 +125,12 @@ def train_variant(args, method):
     if phase_only:
         options["amplitude_correction"] = "none"
         if loss_name == "u":
-            options.update(product_groups=None, balanced_mask_groups=[GROUP_SIZE, GROUP_SIZE],
-                           residual_pairs="all off-diagonal wavefront pairs, including within each mask group")
+            if method == "random_pairs_u":
+                options.update(product_groups=None, phase_mask_sampling="random",
+                               residual_pairs="all off-diagonal wavefront pairs")
+            else:
+                options.update(product_groups=None, balanced_mask_groups=[GROUP_SIZE, GROUP_SIZE],
+                               residual_pairs="all off-diagonal wavefront pairs, including within each mask group")
         elif loss_name == "shared_u":
             options.update(
                 product_groups=None,
@@ -130,7 +145,7 @@ def train_variant(args, method):
 
     def backward(model, amplitude, phase, waves, target, rng, _other_rng):
         if phase_only:
-            if method == "random_pairs":
+            if method in ("random_pairs", "random_pairs_u"):
                 masks = [draw_mask(rng, RETAINED) for _ in range(WAVEFRONTS)]
             elif method == "balanced_shared_u":
                 shared = balanced_masks(rng)
@@ -148,13 +163,13 @@ def train_variant(args, method):
             model, amplitude, phase, waves, target, wave_batch=run.wave_batch, phase_ids=selected)
         return loss
 
-    print(f"{method}: M={WAVEFRONTS}, {run.steps} updates, LR={LEARNING_RATE}", flush=True)
+    print(f"{method}: M={WAVEFRONTS}, {run.steps} updates, LR={LEARNING_RATE} ({run.lr_schedule})", flush=True)
     run.output.mkdir(exist_ok=True)
     target = setup(run, full=not phase_only, experiment_options=options, extra_sources=(Path(__file__).resolve(),))
     rng = torch.Generator(device=run.device).manual_seed(SEEDS["evaluation"])
     evaluation = random_wavefronts_on_device(300, target.shape[0], rng, run.device)
     train_case(run, case, loss_name, target, evaluation, budget=run.steps,
-               wavefronts=WAVEFRONTS, loss_backward=backward)
+               wavefronts=WAVEFRONTS, lr_schedule=run.lr_schedule, loss_backward=backward)
     return dict(variant=method, **read(run.output / f"{case}_{loss_name}" / "result.json"))
 
 
@@ -173,8 +188,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--case", choices=CASES, action="append",
-                        help="Repeat to select cases. Include balanced_pairs_u (780 pairs) or balanced_shared_u (shared 20 masks, 780+20=800 pairs).")
+                        help="Repeat to select cases. Include random_pairs_u, balanced_pairs_u (780 pairs), or balanced_shared_u (shared 20 masks, 780+20=800 pairs).")
     parser.add_argument("--steps", type=int, default=4000)
+    parser.add_argument("--lr-schedule", choices=LR_SCHEDULES, default="fixed",
+                        help="Learning-rate schedule (default: fixed). Use cosine to decay 0.05 -> 0.")
     parser.add_argument("--target", type=Path, default=REFERENCE / "target.npy")
     parser.add_argument("--device", type=torch.device, default=torch.device("cuda"))
     parser.add_argument("--wave-batch", type=int, default=2)
@@ -194,8 +211,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / ".run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        settings = {key: value for key, value in vars(args).items()
-                    if key not in ("output", "case", "target", "device")}
+        excluded = {"output", "case", "target", "device"}
+        if args.lr_schedule == "fixed":
+            excluded.add("lr_schedule")
+        settings = {key: value for key, value in vars(args).items() if key not in excluded}
         settings.update(device=str(args.device), wavefronts=WAVEFRONTS, learning_rate=LEARNING_RATE)
         manifest = args.output / "config.json"
         if manifest.is_file() and read(manifest) != settings:
