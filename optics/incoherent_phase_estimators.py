@@ -35,6 +35,28 @@ def residual_u_statistic(estimates, target):
     return (total.square().sum() - residual.square().sum()) / (b * (b - 1) * target.numel())
 
 
+def residual_shared_mask_u_statistic(estimates, target):
+    """All unordered residual pairs plus same-mask pairs counted once more.
+
+    Expects two equal halves [2H, ...target.shape] where estimates[a] and
+    estimates[a + H] share the same tile mask with independent wavefronts.
+    Summing all C(2H, 2) off-diagonal pairs and adding the H same-mask pairs
+    once more yields 2H^2 pairs total (e.g. 780 + 20 = 800 for 2H = 40).
+    With a pair-balanced mask set of size H, this is an exact unbiased
+    estimator of ||mean_I - target||_2^2 / N^2 conditioned on the mask set.
+    """
+    if estimates.ndim != target.ndim + 1 or estimates.shape[1:] != target.shape:
+        raise ValueError("Expected [B, ...target.shape] intensity estimates")
+    b = estimates.shape[0]
+    if b < 2 or b % 2:
+        raise ValueError("Shared-mask U statistic requires an even batch size >= 2")
+    half = b // 2
+    residual = (estimates - target).to(torch.float64)
+    total = residual.sum(0)
+    paired_diff = residual[:half] - residual[half:]
+    return (total.square().sum() - paired_diff.square().sum()) / (b * b * target.numel())
+
+
 class PhaseTileIntensityEstimator(nn.Module):
     def __init__(self, n, tile_size, wavelength, pitch, zh, z1, *,
                  device="cpu", pad_factor=2, transfer_phase_dtype=torch.float32):

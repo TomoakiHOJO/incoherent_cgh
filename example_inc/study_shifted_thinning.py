@@ -14,7 +14,11 @@ sys.path.insert(0, str(ROOT))
 
 from optics.experiment_utils import scheduled_learning_rate
 from optics.incoherent import projected_step, random_wavefronts_on_device
-from optics.incoherent_phase_estimators import independent_residual_product, residual_u_statistic
+from optics.incoherent_phase_estimators import (
+    independent_residual_product,
+    residual_shared_mask_u_statistic,
+    residual_u_statistic,
+)
 from optics.incoherent_sampling import draw_two_plane_masks, evaluate_estimator, two_plane_estimates
 from optics.incoherent_shifted_estimators import ShiftedTwoPlaneTileIntensityEstimator
 from optics.phase_utils import make_initial_phase
@@ -67,6 +71,8 @@ def objective(model, amplitude, phase, waves, target, ids, name, amplitude_batch
         return (estimates.mean(0) - target).square().mean()
     if name == "u":
         return residual_u_statistic(estimates, target)
+    if name == "shared_u":
+        return residual_shared_mask_u_statistic(estimates, target)
     first, second = estimates.double().chunk(2)
     return independent_residual_product(first.mean(0), second.mean(0), target)
 

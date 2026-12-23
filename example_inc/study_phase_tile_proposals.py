@@ -31,7 +31,11 @@ DEFAULT_CASES = {
     "full_backward": ("full", "mse"),
     "sampled_backward": ("full", "mse"),
 }
-CASES = {**DEFAULT_CASES, "balanced_pairs_u": ("phase_only", "u")}
+CASES = {
+    **DEFAULT_CASES,
+    "balanced_pairs_u": ("phase_only", "u"),
+    "balanced_shared_u": ("phase_only", "shared_u"),
+}
 
 
 def balanced_masks(rng):
@@ -112,6 +116,13 @@ def train_variant(args, method):
         if loss_name == "u":
             options.update(product_groups=None, balanced_mask_groups=[GROUP_SIZE, GROUP_SIZE],
                            residual_pairs="all off-diagonal wavefront pairs, including within each mask group")
+        elif loss_name == "shared_u":
+            options.update(
+                product_groups=None,
+                balanced_mask_groups=[GROUP_SIZE, GROUP_SIZE],
+                shared_balanced_masks=True,
+                residual_pairs="all 780 off-diagonal wavefront pairs plus 20 same-mask pairs counted twice (800 total)",
+            )
         else:
             options["product_groups"] = [GROUP_SIZE, GROUP_SIZE]
     else:
@@ -121,6 +132,9 @@ def train_variant(args, method):
         if phase_only:
             if method == "random_pairs":
                 masks = [draw_mask(rng, RETAINED) for _ in range(WAVEFRONTS)]
+            elif method == "balanced_shared_u":
+                shared = balanced_masks(rng)
+                masks = shared + shared
             else:
                 masks = balanced_masks(rng) + balanced_masks(rng)
             loss = objective(model, amplitude, phase, waves, target, (None, masks), loss_name,
@@ -159,7 +173,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--case", choices=CASES, action="append",
-                        help="Repeat to select cases. Include balanced_pairs_u to run the all-pairs loss.")
+                        help="Repeat to select cases. Include balanced_pairs_u (780 pairs) or balanced_shared_u (shared 20 masks, 780+20=800 pairs).")
     parser.add_argument("--steps", type=int, default=4000)
     parser.add_argument("--target", type=Path, default=REFERENCE / "target.npy")
     parser.add_argument("--device", type=torch.device, default=torch.device("cuda"))

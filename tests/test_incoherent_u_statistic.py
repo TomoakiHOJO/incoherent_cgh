@@ -4,8 +4,12 @@ import pytest
 import torch
 
 from optics.incoherent_phase_estimators import (
-    PhaseTileIntensityEstimator, independent_residual_product, residual_u_statistic,
+    PhaseTileIntensityEstimator,
+    independent_residual_product,
+    residual_shared_mask_u_statistic,
+    residual_u_statistic,
 )
+from optics.incoherent_sampling_moments import unbiased_subset_intensity
 
 
 @pytest.mark.parametrize('b', [2, 3, 7])
@@ -75,3 +79,103 @@ def test_invalid_sample_counts_and_negative_loss():
     loss = residual_u_statistic(x, torch.zeros(1, 1))
     assert loss.item() == -1
     assert torch.autograd.grad(loss, x)[0].abs().sum() > 0
+
+
+@pytest.mark.parametrize("half", [1, 2, 5, 20])
+def test_shared_mask_u_matches_all_pairs_plus_same_mask_pairs_and_gradients(half):
+    b = 2 * half
+    g = torch.Generator().manual_seed(100 + half)
+    x = torch.randn(b, 3, 4, generator=g, dtype=torch.float64, requires_grad=True)
+    target = torch.rand(3, 4, generator=g, dtype=torch.float64)
+    fast = residual_shared_mask_u_statistic(x, target)
+
+    all_pairs = [
+        independent_residual_product(x[i], x[j], target)
+        for i in range(b) for j in range(i + 1, b)
+    ]
+    same_mask_pairs = [
+        independent_residual_product(x[a], x[a + half], target)
+        for a in range(half)
+    ]
+    assert len(all_pairs) == b * (b - 1) // 2
+    assert len(same_mask_pairs) == half
+    assert len(all_pairs) + len(same_mask_pairs) == 2 * half * half
+    direct = (torch.stack(all_pairs).sum() + torch.stack(same_mask_pairs).sum()) / (2 * half * half)
+
+    torch.testing.assert_close(fast, direct, atol=2e-15, rtol=2e-14)
+    gf, = torch.autograd.grad(fast, x, retain_graph=True)
+    gd, = torch.autograd.grad(direct, x)
+    torch.testing.assert_close(gf, gd, atol=2e-15, rtol=2e-14)
+
+
+def test_shared_mask_u_unbiased_for_balanced_affine_masks_and_gradients():
+    from example_inc.study_phase_tile_proposals import AFFINE_BLOCKS, RETAINED, TILES
+
+    g = torch.Generator().manual_seed(314)
+    # 3 incident wavefronts in a finite pool, 16 complex tile fields per wave on a 2x2 screen.
+    real = torch.randn(3, TILES, 2, 2, generator=g, dtype=torch.float64, requires_grad=True)
+    imag = torch.randn(3, TILES, 2, 2, generator=g, dtype=torch.float64, requires_grad=True)
+    fields = torch.complex(real, imag)
+    target = torch.rand(2, 2, generator=g, dtype=torch.float64)
+
+    # Exact full-tile mean intensity over the wavefront pool.
+    full_mean = fields.sum(dim=1).abs().square().mean(dim=0)
+    exact_mse = (full_mean - target).square().mean()
+
+    # Conditional mean intensity estimate for each of the 20 affine-plane masks.
+    block_means = []
+    for block in AFFINE_BLOCKS:
+        subset = fields[:, list(block)]
+        intensity = subset.sum(dim=1).abs().square()
+        diagonal = subset.abs().square().sum(dim=1)
+        est = unbiased_subset_intensity(intensity, diagonal, TILES, RETAINED)
+        block_means.append(est.mean(dim=0))
+    mu_20 = torch.stack(block_means, dim=0)
+    # Because all 40 wavefronts are independent and the loss has no self-wavefront (i == j) terms,
+    # evaluating on [mu_20, mu_20] equals the exact expectation E_u[L_shared | S].
+    expected_shared_u = residual_shared_mask_u_statistic(torch.cat([mu_20, mu_20], dim=0), target)
+
+    torch.testing.assert_close(expected_shared_u, exact_mse, atol=1e-13, rtol=1e-13)
+    g_shared = torch.autograd.grad(expected_shared_u, (real, imag), retain_graph=True)
+    g_exact = torch.autograd.grad(exact_mse, (real, imag))
+    for gs, ge in zip(g_shared, g_exact):
+        torch.testing.assert_close(gs, ge, atol=1e-13, rtol=1e-13)
+
+
+def test_shared_mask_u_invalid_inputs():
+    with pytest.raises(ValueError):
+        residual_shared_mask_u_statistic(torch.ones(1, 2, 2), torch.zeros(2, 2))
+    with pytest.raises(ValueError):
+        residual_shared_mask_u_statistic(torch.ones(3, 2, 2), torch.zeros(2, 2))
+    with pytest.raises(ValueError):
+        residual_shared_mask_u_statistic(torch.ones(4, 2, 2), torch.zeros(2))
+
+
+def test_shared_mask_u_shifted_objective_matches_direct():
+    from example_inc.study_shifted_thinning import model_for, objective
+    from optics.incoherent import random_wavefronts_on_device
+    from optics.phase_utils import make_initial_phase
+
+    n, m = 16, 4
+    device = torch.device("cpu")
+    rng = torch.Generator(device=device).manual_seed(77)
+    target = torch.rand((n, n), generator=rng, device=device)
+    waves = random_wavefronts_on_device(m, n, rng, device)
+    estimator = model_for(device, 2, n, n // 4)
+    shared = [[0, 1, 2, 3], [4, 5, 6, 7]]
+    ids = (None, shared + shared)
+
+    a = torch.ones_like(target).requires_grad_()
+    p = make_initial_phase(n, device, "random", seed=42).requires_grad_()
+    samples = estimator.estimates(a, p, waves, amplitude_ids=ids[0], phase_ids=ids[1], amplitude_batch=2)
+    r = samples.double() - target
+    all_pairs = sum((r[i] * r[j]).mean() for i in range(m) for j in range(i + 1, m))
+    same_pairs = sum((r[k] * r[k + m // 2]).mean() for k in range(m // 2))
+    expected = (all_pairs + same_pairs) / (2 * (m // 2) ** 2)
+    g_exp = torch.autograd.grad(expected, (a, p))
+
+    actual = objective(estimator, a, p, waves, target, ids, "shared_u", amplitude_batch=2, wave_batch=1)
+    g_act = torch.autograd.grad(actual, (a, p))
+    torch.testing.assert_close(actual, expected, rtol=2e-3, atol=1e-6, check_dtype=False)
+    for ga, ge in zip(g_act, g_exp):
+        torch.testing.assert_close(ga, ge, rtol=2e-3, atol=1e-6, check_dtype=False)
