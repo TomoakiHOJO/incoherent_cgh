@@ -43,6 +43,7 @@ CASES = {
     **DEFAULT_CASES,
     "random_pairs_u": ("phase_only", "u"),
     "balanced_pairs_u": ("phase_only", "u"),
+    "balanced_shared_u780": ("phase_only", "u"),
     "balanced_shared_u": ("phase_only", "shared_u"),
 }
 
@@ -115,6 +116,7 @@ def train_variant(args, method):
     run.case = [case]
     run.loss = [loss_name]
     phase_only = case == "phase_only"
+    shared_masks = method in ("balanced_shared_u780", "balanced_shared_u")
     options = {
         "variant": method,
         "conditions": {case: [TILES, RETAINED if phase_only else TILES]},
@@ -131,6 +133,8 @@ def train_variant(args, method):
             else:
                 options.update(product_groups=None, balanced_mask_groups=[GROUP_SIZE, GROUP_SIZE],
                                residual_pairs="all off-diagonal wavefront pairs, including within each mask group")
+                if shared_masks:
+                    options["shared_balanced_masks"] = True
         elif loss_name == "shared_u":
             options.update(
                 product_groups=None,
@@ -147,7 +151,7 @@ def train_variant(args, method):
         if phase_only:
             if method in ("random_pairs", "random_pairs_u"):
                 masks = [draw_mask(rng, RETAINED) for _ in range(WAVEFRONTS)]
-            elif method == "balanced_shared_u":
+            elif shared_masks:
                 shared = balanced_masks(rng)
                 masks = shared + shared
             else:
@@ -188,7 +192,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--case", choices=CASES, action="append",
-                        help="Repeat to select cases. Include random_pairs_u, balanced_pairs_u (780 pairs), or balanced_shared_u (shared 20 masks, 780+20=800 pairs).")
+                        help=("Repeat to select cases. For shared 20-mask sampling, balanced_shared_u780 "
+                              "uses all 780 pairs once and balanced_shared_u counts 20 same-mask pairs "
+                              "twice (800 terms)."))
     parser.add_argument("--steps", type=int, default=4000)
     parser.add_argument("--lr-schedule", choices=LR_SCHEDULES, default="fixed",
                         help="Learning-rate schedule (default: fixed). Use cosine to decay 0.05 -> 0.")
